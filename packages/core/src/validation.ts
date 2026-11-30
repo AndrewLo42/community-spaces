@@ -313,7 +313,9 @@ const scheduleItemFields = {
   currency: z.enum(CURRENCIES).default("USD"),
   title: z.string().trim().min(1, "Give it a name").max(120),
   date: dateSchema,
-  startTime: timeSchema,
+  /** A day-long thing ("Beach day", "Check out") has no times. */
+  allDay: z.boolean().default(false),
+  startTime: timeSchema.or(z.literal("")).default(""),
   endTime: timeSchema.or(z.literal("")).default(""),
   location: z.string().trim().max(200).default(""),
   link: z
@@ -324,25 +326,33 @@ const scheduleItemFields = {
     .default(""),
   notes: z.string().trim().max(1000).default(""),
 };
-export const addScheduleItemInput = z.object({ eventId: z.string().min(1), ...scheduleItemFields });
-export const updateScheduleItemInput = z.object({ itemId: z.string().min(1), ...scheduleItemFields });
-export type ScheduleItemFields = z.infer<z.ZodObject<typeof scheduleItemFields>>;
+const itemShape = z.object(scheduleItemFields);
+export type ScheduleItemFields = z.infer<typeof itemShape>;
+function checkItemTime(v: ScheduleItemFields, ctx: z.RefinementCtx) {
+  if (!v.allDay && !v.startTime) ctx.addIssue({ code: "custom", path: ["startTime"], message: "Pick a time, or make it all day" });
+}
+export const addScheduleItemInput = itemShape.extend({ eventId: z.string().min(1) }).superRefine(checkItemTime);
+export const updateScheduleItemInput = itemShape.extend({ itemId: z.string().min(1) }).superRefine(checkItemTime);
 
 /** A suggestion for the schedule: when is optional, a day alone, or a day and time. */
-export const suggestScheduleItemInput = z
-  .object({
-    ...scheduleItemFields,
-    eventId: z.string().min(1),
-    date: dateSchema.or(z.literal("")).default(""),
-    startTime: timeSchema.or(z.literal("")).default(""),
-    /** For an idea that could happen on any of several days: the last of them. */
-    untilDate: dateSchema.or(z.literal("")).default(""),
-    durationMinutes: z.number().int().min(15).max(12 * 60).nullable().default(null),
-    timeOfDay: z.enum(TIMES_OF_DAY).default("any"),
-  })
-  .refine((v) => v.date || !v.startTime, { path: ["date"], message: "Pick a day for that time" })
-  .refine((v) => !v.untilDate || (v.date && v.untilDate >= v.date), { path: ["untilDate"], message: "Pick a day after the first" })
-  .refine((v) => v.startTime || !v.endTime, { path: ["startTime"], message: "Add a start time too" });
+const suggestionShape = itemShape.extend({
+  date: dateSchema.or(z.literal("")).default(""),
+  startTime: timeSchema.or(z.literal("")).default(""),
+  /** For an idea that could happen on any of several days: the last of them. */
+  untilDate: dateSchema.or(z.literal("")).default(""),
+  durationMinutes: z.number().int().min(15).max(12 * 60).nullable().default(null),
+  timeOfDay: z.enum(TIMES_OF_DAY).default("any"),
+});
+type SuggestionFields = z.infer<typeof suggestionShape>;
+function checkSuggestion(v: SuggestionFields, ctx: z.RefinementCtx) {
+  if (!v.date && v.startTime) ctx.addIssue({ code: "custom", path: ["date"], message: "Pick a day for that time" });
+  if (v.untilDate && (!v.date || v.untilDate < v.date)) ctx.addIssue({ code: "custom", path: ["untilDate"], message: "Pick a day after the first" });
+  if (v.endTime && !v.startTime) ctx.addIssue({ code: "custom", path: ["startTime"], message: "Add a start time too" });
+}
+export const suggestScheduleItemInput = suggestionShape.extend({ eventId: z.string().min(1) }).superRefine(checkSuggestion);
+/** Whoever suggested something can change it while it's still a suggestion. */
+export const editSuggestionInput = suggestionShape.extend({ itemId: z.string().min(1) }).superRefine(checkSuggestion);
+
 /** The organizer takes proposed times for several suggestions at once. */
 export const acceptProposalsInput = z.object({
   eventId: z.string().min(1),

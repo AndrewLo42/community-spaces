@@ -103,3 +103,19 @@ describe("calendar file with a schedule", () => {
     assert.match(url.searchParams.get("details") ?? "", /Schedule \(PST\)\nSun, Nov 15\n8:00 AM  Breakfast/);
   });
 });
+
+describe("all-day schedule items", () => {
+  const trip: CalendarEvent = {
+    ...event,
+    id: "trip",
+    title: "Coast trip",
+    description: "",
+    schedule: [{ id: "beach", title: "Beach day", startsAt: new Date("2026-11-16T08:00:00Z"), endsAt: new Date("2026-11-17T08:00:00Z"), allDay: true, location: "", link: "", notes: "" }],
+  };
+  const text = unfold(eventIcs(trip, options));
+
+  it("are dates without times", () => {
+    assert.match(text, /\r\nUID:beach@example\.com\r\nDTSTAMP:\d+T\d+Z\r\nDTSTART;VALUE=DATE:20261116\r\nDTEND;VALUE=DATE:20261117\r\n/);
+    assert.match(text, /\\nAll day  Beach day/);
+  });
+});

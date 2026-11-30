@@ -403,6 +403,8 @@ export const scheduleItems = pgTable(
     /** Set for everything on the schedule; a suggestion may leave it out. */
     startsAt: timestamp("starts_at", { withTimezone: true }),
     endsAt: timestamp("ends_at", { withTimezone: true }),
+    /** Takes the whole day ("Beach day"): starts and ends at its midnights, shown without times. */
+    allDay: boolean("all_day").notNull().default(false),
     /** The day a suggestion asks for ("2026-12-12"), with or without a time. */
     day: text("day"),
     /** For a flexible suggestion: the last day it could happen on, after `day`. */

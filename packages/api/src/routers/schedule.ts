@@ -24,6 +24,7 @@ import {
   DEFAULT_DURATION,
   MAX_SCHEDULE_ITEMS,
   suggestScheduleItemInput,
+  editSuggestionInput,
   updateScheduleItemInput,
   utcToZonedTime,
   zonedTimeToUtc,
@@ -66,7 +67,16 @@ function windowLabel(event: EventRow) {
   }
   return formatEventWhen({ startsAt: start, endsAt: end, timeZone: event.timeZone });
 }
-const itemTimes = (event: EventRow, f: ScheduleItemFields) => toInstants(event, f.date, f.startTime, f.endTime);
+/** An item's times from the form: midnight to midnight for an all-day one, otherwise inside the event's window. */
+function itemTimes(event: EventRow, f: ScheduleItemFields) {
+  if (!f.allDay) return { ...toInstants(event, f.date, f.startTime, f.endTime), allDay: false };
+  if (!eventDays(event).includes(f.date)) throw new TRPCError({ code: "BAD_REQUEST", message: "Pick one of the event's days" });
+  return {
+    startsAt: zonedTimeToUtc(f.date, "00:00", event.timeZone)!,
+    endsAt: zonedTimeToUtc(addDays(f.date, 1), "00:00", event.timeZone)!,
+    allDay: true,
+  };
+}
 
 /** A set time as wall-clock minutes on its day, in the event's zone; an end past midnight stops at midnight. */
 function wallMinutes(event: EventRow, startsAt: Date, endsAt: Date | null) {
@@ -186,7 +196,7 @@ export const scheduleRouter = router({
     const view = ({ item: r, by }: (typeof rows)[number]) => {
       const start = r.startsAt ? utcToZonedTime(r.startsAt, event.timeZone) : null;
       const date = start?.date ?? r.day ?? "";
-      const wall = r.startsAt ? wallMinutes(event, r.startsAt, r.endsAt) : null;
+      const wall = r.startsAt && !r.allDay ? wallMinutes(event, r.startsAt, r.endsAt) : null;
       return {
         id: r.id,
         status: r.status,
@@ -194,10 +204,15 @@ export const scheduleRouter = router({
         startsAt: r.startsAt,
         endsAt: r.endsAt,
         date,
-        startTime: start?.time ?? "",
-        endTime: r.endsAt ? utcToZonedTime(r.endsAt, event.timeZone).time : "",
+        allDay: r.allDay,
+        startTime: r.allDay ? "" : (start?.time ?? ""),
+        endTime: r.endsAt && !r.allDay ? utcToZonedTime(r.endsAt, event.timeZone).time : "",
         /** "9:30 – 11:00 AM", "Sat, Dec 12, 10:00 AM" for a suggestion, or "Any time". */
-        timeLabel: r.startsAt
+        timeLabel: r.allDay
+          ? r.status === "scheduled"
+            ? "All day"
+            : `${formatDayLabel(date)}, all day`
+          : r.startsAt
           ? r.status === "scheduled"
             ? formatTimeRange(r.startsAt, r.endsAt, event.timeZone)
             : `${formatDayLabel(date)}, ${formatTimeRange(r.startsAt, r.endsAt, event.timeZone)}`
@@ -222,12 +237,24 @@ export const scheduleRouter = router({
         voted: voted.has(r.id),
         /** Whoever suggested it can take it back while it's open. */
         canWithdraw: r.status === "suggested" && userId !== null && r.createdById === userId,
+        /** Other scheduled items this one overlaps, filled in below. */
+        overlaps: [] as string[],
       };
     };
 
     const scheduled = rows.filter((r) => r.item.status === "scheduled").map(view);
     const days = eventDays(event);
-    const inside = scheduled.filter((i) => i.startsAt && withinScheduleWindow(event, i.startsAt, i.endsAt));
+    const inside = scheduled.filter((i) =>
+      i.allDay ? days.includes(i.date) : i.startsAt !== null && withinScheduleWindow(event, i.startsAt, i.endsAt),
+    );
+    // Timed items that clash with each other; all-day ones are background and don't count.
+    const timed = inside.filter((i) => !i.allDay && i.startsAt);
+    for (const a of timed) {
+      const aEnd = a.endsAt ?? new Date(a.startsAt!.getTime() + DEFAULT_DURATION * 60_000);
+      a.overlaps = timed
+        .filter((b) => b !== a && b.startsAt! < aEnd && (b.endsAt ?? new Date(b.startsAt!.getTime() + DEFAULT_DURATION * 60_000)) > a.startsAt!)
+        .map((b) => b.title);
+    }
     const window = scheduleWindow(event);
     const windowStart = utcToZonedTime(window.start, event.timeZone);
     const windowEnd = utcToZonedTime(window.end, event.timeZone);
@@ -250,6 +277,8 @@ export const scheduleRouter = router({
         .sort((a, b) => b.voteCount - a.voteCount),
       /** Declined suggestions, for the organizer to bring back if they change their mind. */
       declined: canEdit ? rows.filter((r) => r.item.status === "declined").map(view) : [],
+      /** How many scheduled items clash with another. */
+      overlapCount: timed.filter((i) => i.overlaps.length > 0).length,
       canEdit,
       canSuggest,
       placesHidden: hidePlaces && rows.some((r) => r.item.location || r.item.link),
@@ -422,6 +451,57 @@ export const scheduleRouter = router({
     return { id: itemId };
   }),
 
+  /** Whoever suggested something changes it, while it's still a suggestion. Votes stay. */
+  editSuggestion: protectedProcedure.input(editSuggestionInput).mutation(async ({ ctx, input }) => {
+    const item = await loadItem(ctx.db, input.itemId);
+    if (item.status !== "suggested" || item.createdById !== ctx.user.id) throw new TRPCError({ code: "FORBIDDEN" });
+    const { event, canSuggest } = await scheduleAccess(ctx.db, item.eventId, ctx.user.id);
+    if (!canSuggest) throw new TRPCError({ code: "FORBIDDEN" });
+    for (const day of [input.date, input.untilDate]) {
+      if (day && !eventDays(event).includes(day)) throw new TRPCError({ code: "BAD_REQUEST", message: "Pick one of the event's days" });
+    }
+    const times = input.date && input.startTime ? toInstants(event, input.date, input.startTime, input.endTime) : { startsAt: null, endsAt: null };
+    await ctx.db
+      .update(scheduleItems)
+      .set({
+        title: input.title,
+        day: input.date || null,
+        untilDay: times.startsAt ? null : input.untilDate || null,
+        durationMinutes: times.startsAt ? null : input.durationMinutes,
+        timeOfDay: times.startsAt ? "any" : input.timeOfDay,
+        hours: input.hours,
+        costCents: input.costCents,
+        currency: input.currency,
+        location: input.location,
+        link: input.link,
+        notes: input.notes,
+        ...times,
+      })
+      .where(and(eq(scheduleItems.id, item.id), eq(scheduleItems.status, "suggested")));
+    return { id: item.id };
+  }),
+
+  /**
+   * Takes something off the schedule and back into the suggestions, keeping
+   * its day and time as what it asks for, so it can be voted on or moved.
+   */
+  unschedule: protectedProcedure.input(z.object({ itemId: z.string() })).mutation(async ({ ctx, input }) => {
+    const item = await loadItem(ctx.db, input.itemId);
+    const event = await loadForEditing(ctx.db, item.eventId, ctx.user.id);
+    if (item.status !== "scheduled") throw new TRPCError({ code: "BAD_REQUEST", message: "It isn't on the schedule" });
+    const day = item.startsAt ? utcToZonedTime(item.startsAt, event.timeZone).date : null;
+    await ctx.db
+      .update(scheduleItems)
+      .set(
+        item.allDay
+          ? { status: "suggested", day, startsAt: null, endsAt: null, allDay: false }
+          : { status: "suggested", day },
+      )
+      .where(eq(scheduleItems.id, item.id));
+    await tellScheduleChanged(ctx.db, event, ctx.user.id);
+    return { id: item.id };
+  }),
+
   /** Not this time. Declined suggestions stay where the organizer can bring them back. */
   decline: protectedProcedure.input(z.object({ itemId: z.string() })).mutation(async ({ ctx, input }) => {
     await loadSuggestionForDeciding(ctx.db, input.itemId, ctx.user.id, ["suggested"]);
@@ -451,7 +531,7 @@ export const scheduleRouter = router({
     const days = planningDays(dates, toMinutes(first.time), last.date === dates[dates.length - 1] ? toMinutes(last.time) : 1440);
 
     const busy: BusySlot[] = rows
-      .filter((r) => r.status === "scheduled" && r.startsAt)
+      .filter((r) => r.status === "scheduled" && r.startsAt && !r.allDay)
       .map((r) => ({ ...wallMinutes(event, r.startsAt!, r.endsAt), title: r.title }));
     const suggestions = rows.filter((r) => r.status === "suggested");
     const candidates: Candidate[] = suggestions.map((r) => ({
@@ -500,7 +580,7 @@ export const scheduleRouter = router({
       if (!row) continue; // decided or withdrawn meanwhile
       await ctx.db
         .update(scheduleItems)
-        .set({ status: "scheduled", day: null, untilDay: null, ...toInstants(event, it.date, it.startTime, it.endTime) })
+        .set({ status: "scheduled", day: null, untilDay: null, allDay: false, ...toInstants(event, it.date, it.startTime, it.endTime) })
         .where(and(eq(scheduleItems.id, row.id), eq(scheduleItems.status, "suggested")));
       added.push(row.id);
       if (row.createdById) {

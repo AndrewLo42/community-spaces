@@ -25,6 +25,8 @@ export interface CalendarScheduleItem {
   title: string;
   startsAt: Date;
   endsAt: Date | null;
+  /** A day-long item, written as a date without times. */
+  allDay?: boolean;
   location: string;
   link: string;
   notes: string;
@@ -85,7 +87,8 @@ export function scheduleText(event: Pick<CalendarEvent, "schedule" | "timeZone" 
       day = date;
       lines.push(formatDayLabel(date));
     }
-    lines.push(`${formatTimeRange(item.startsAt, item.endsAt, event.timeZone)}  ${[item.title, item.location].filter(Boolean).join(" · ")}`);
+    const time = item.allDay ? "All day" : formatTimeRange(item.startsAt, item.endsAt, event.timeZone);
+    lines.push(`${time}  ${[item.title, item.location].filter(Boolean).join(" · ")}`);
   }
   if (items.length > limit) lines.push(`…and ${items.length - limit} more on the event page`);
   return lines.join("\n");
@@ -126,8 +129,14 @@ export function eventIcs(event: CalendarEvent, options: { pageUrl: string; host:
       "BEGIN:VEVENT",
       `UID:${item.id}@${options.host}`,
       `DTSTAMP:${utcStamp(options.now ?? new Date())}`,
-      `DTSTART:${utcStamp(item.startsAt)}`,
-      `DTEND:${utcStamp(item.endsAt ?? new Date(item.startsAt.getTime() + 3_600_000))}`,
+      ...(item.allDay
+        ? (() => {
+            const day = utcToZonedTime(item.startsAt, event.timeZone).date;
+            const next = new Date(`${day}T12:00:00Z`);
+            next.setUTCDate(next.getUTCDate() + 1);
+            return [`DTSTART;VALUE=DATE:${day.replace(/-/g, "")}`, `DTEND;VALUE=DATE:${next.toISOString().slice(0, 10).replace(/-/g, "")}`];
+          })()
+        : [`DTSTART:${utcStamp(item.startsAt)}`, `DTEND:${utcStamp(item.endsAt ?? new Date(item.startsAt.getTime() + 3_600_000))}`]),
       `SUMMARY:${escapeText(`${item.title} · ${event.title}`)}`,
       `DESCRIPTION:${escapeText([options.pageUrl, item.link, item.notes].filter(Boolean).join("\n\n"))}`,
       ...(item.location || item.link ? [`LOCATION:${escapeText(item.location || item.link)}`] : []),
