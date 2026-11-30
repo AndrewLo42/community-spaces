@@ -228,8 +228,18 @@ export const scheduleRouter = router({
     const scheduled = rows.filter((r) => r.item.status === "scheduled").map(view);
     const days = eventDays(event);
     const inside = scheduled.filter((i) => i.startsAt && withinScheduleWindow(event, i.startsAt, i.endsAt));
+    const window = scheduleWindow(event);
+    const windowStart = utcToZonedTime(window.start, event.timeZone);
+    const windowEnd = utcToZonedTime(window.end, event.timeZone);
     return {
-      days: days.map((date) => ({ date, label: formatDayLabel(date), items: inside.filter((i) => i.date === date) })),
+      days: days.map((date, i) => ({
+        date,
+        label: formatDayLabel(date),
+        /** When the event is on that day, in minutes: its start on the first day, its end on the last. */
+        start: i === 0 ? toMinutes(windowStart.time) : 0,
+        end: i === days.length - 1 && windowEnd.date === date ? toMinutes(windowEnd.time) : 1440,
+        items: inside.filter((it) => it.date === date),
+      })),
       /** Items left outside after the event's times moved, so they can be fixed or removed. */
       outside: scheduled.filter((i) => !inside.includes(i)),
       /** When schedule times can be, for the forms. */

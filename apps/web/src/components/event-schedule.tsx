@@ -3,6 +3,7 @@
 import type { ScheduleView } from "@cs/api";
 import {
   CURRENCIES,
+  formatClock,
   dayHoursText,
   DURATION_OPTIONS,
   formatDuration,
@@ -19,7 +20,7 @@ import {
 } from "@cs/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { errorMessage, fieldErrors } from "@/lib/errors";
 import { mapHref } from "@/lib/map";
 import { useTRPC } from "@/trpc/client";
@@ -67,6 +68,15 @@ const votes = (n: number) => `${n} ${n === 1 ? "vote" : "votes"}`;
  */
 export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: string; schedule: ScheduleView; timeZoneLabel: string }) {
   const [form, setForm] = useState<FormMode | null>(null);
+  const [view, setView] = useState<"list" | "calendar">("list");
+  // Remember the last view picked, across events.
+  useEffect(() => {
+    if (localStorage.getItem("schedule-view") === "calendar") setView("calendar");
+  }, []);
+  const pickView = (v: "list" | "calendar") => {
+    setView(v);
+    localStorage.setItem("schedule-view", v);
+  };
   const { days, outside, suggestions, declined, canEdit, canSuggest } = schedule;
   const total = days.reduce((n, d) => n + d.items.length, 0) + outside.length;
   const multiDay = days.length > 1;
@@ -88,7 +98,10 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
         <h2 id="schedule-title" className="text-xs font-medium uppercase tracking-wide text-muted">
           Schedule{total ? ` · ${total}` : ""}
         </h2>
-        {total || suggestions.length ? <p className="text-xs text-muted">Times are {timeZoneLabel}</p> : null}
+        <div className="flex flex-wrap items-center gap-3">
+          {total || suggestions.length ? <p className="text-xs text-muted">Times are {timeZoneLabel}</p> : null}
+          {total ? <ViewToggle view={view} onChange={pickView} /> : null}
+        </div>
       </div>
       {schedule.cost ? (
         <p className="text-sm">
@@ -114,7 +127,21 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
 
       {schedule.placesHidden ? <p className="text-xs text-muted">The organizer shares the places with people who are coming.</p> : null}
 
-      {total
+      {total && view === "calendar" ? (
+        <ScheduleCalendar
+          days={days}
+          onOpen={
+            canEdit
+              ? (item) => {
+                  pickView("list");
+                  setForm({ kind: "edit", item });
+                }
+              : undefined
+          }
+        />
+      ) : null}
+
+      {total && view === "list"
         ? days.map((day) =>
             day.items.length === 0 && !multiDay ? null : (
               <div key={day.date} className="space-y-1.5">
@@ -690,6 +717,140 @@ function ProposedTimes({ eventId, count }: { eventId: string; count: number }) {
           {accept.isPending ? "Adding…" : `Add all ${data.proposals.length}`}
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+/** "List" or "Calendar", for the schedule. */
+function ViewToggle({ view, onChange }: { view: "list" | "calendar"; onChange: (v: "list" | "calendar") => void }) {
+  return (
+    <div role="group" aria-label="Schedule view" className="flex rounded-lg border border-line bg-surface p-0.5 text-xs">
+      {(["list", "calendar"] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={view === v}
+          onClick={() => onChange(v)}
+          className={cx("rounded-md px-2.5 py-1", view === v ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg")}
+        >
+          {v === "list" ? "List" : "Calendar"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const HOUR_HEIGHT = 48; // px per hour in the calendar
+
+/** An item's start and end in minutes on its day; no end means an hour, and past midnight stops at midnight. */
+function itemMinutes(item: Item): [number, number] {
+  const start = toMinutes(item.startTime);
+  let end = item.endTime ? toMinutes(item.endTime) : start + 60;
+  if (end <= start) end = 1440;
+  return [start, Math.min(Math.max(end, start + 15), 1440)];
+}
+
+/**
+ * Side-by-side lanes for items that overlap on one day: each item gets a lane
+ * and the number of lanes in its cluster of overlapping items.
+ */
+function layOut(items: Item[]) {
+  const sorted = items.map((item) => ({ item, span: itemMinutes(item) })).sort((a, b) => a.span[0] - b.span[0] || b.span[1] - a.span[1]);
+  const placed: { item: Item; span: [number, number]; lane: number; lanes: number }[] = [];
+  let cluster: typeof placed = [];
+  let clusterEnd = -1;
+  const close = () => {
+    const lanes = Math.max(1, ...cluster.map((c) => c.lane + 1));
+    for (const c of cluster) c.lanes = lanes;
+    cluster = [];
+  };
+  for (const { item, span } of sorted) {
+    if (span[0] >= clusterEnd) close();
+    const busy = new Set(cluster.filter((c) => c.span[1] > span[0]).map((c) => c.lane));
+    let lane = 0;
+    while (busy.has(lane)) lane++;
+    const entry = { item, span, lane, lanes: 1 };
+    cluster.push(entry);
+    placed.push(entry);
+    clusterEnd = Math.max(clusterEnd, span[1]);
+  }
+  close();
+  return placed;
+}
+
+/**
+ * The schedule as a week-style grid: a column per day, hours down the side,
+ * each item a block at its time. Hours outside the event are shaded.
+ */
+function ScheduleCalendar({ days, onOpen }: { days: ScheduleView["days"]; onOpen?: (item: Item) => void }) {
+  const spans = days.flatMap((d) => d.items.map(itemMinutes));
+  const first = Math.floor(Math.min(8 * 60, ...spans.map((s) => s[0])) / 60) * 60;
+  const last = Math.min(1440, Math.ceil(Math.max(22 * 60, ...spans.map((s) => s[1])) / 60) * 60);
+  const hours = Array.from({ length: (last - first) / 60 }, (_, i) => first + i * 60);
+  const y = (m: number) => ((m - first) / 60) * HOUR_HEIGHT;
+  const height = y(last);
+
+  return (
+    <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+      <div className="grid min-w-full" style={{ gridTemplateColumns: `3.5rem repeat(${days.length}, minmax(8.5rem, 1fr))` }}>
+        <div className="sticky left-0 z-10 border-b border-line bg-surface" />
+        {days.map((d) => (
+          <div key={d.date} className="border-b border-l border-line px-2 py-2 text-center text-xs font-semibold">
+            {d.label}
+          </div>
+        ))}
+
+        <div className="sticky left-0 z-10 bg-surface" style={{ height }} aria-hidden="true">
+          {hours.map((h) => (
+            <span key={h} className="absolute right-2 -translate-y-1/2 text-[11px] text-muted" style={{ top: y(h) }}>
+              {h === first ? "" : formatClock(h)}
+            </span>
+          ))}
+        </div>
+
+        {days.map((d) => (
+          <div key={d.date} className="relative border-l border-line" style={{ height }}>
+            {hours.map((h) => (
+              <div key={h} className="absolute inset-x-0 border-t border-line/60" style={{ top: y(h) }} aria-hidden="true" />
+            ))}
+            {d.start > first ? (
+              <div className="absolute inset-x-0 top-0 bg-line/30" style={{ height: y(Math.min(d.start, last)) }} title="Before the event starts" />
+            ) : null}
+            {d.end < last ? (
+              <div className="absolute inset-x-0 bottom-0 bg-line/30" style={{ top: y(Math.max(d.end, first)) }} title="After the event ends" />
+            ) : null}
+            <ul aria-label={d.label}>
+              {layOut(d.items).map(({ item, span, lane, lanes }) => {
+                const style = {
+                  top: y(span[0]) + 1,
+                  height: Math.max(y(span[1]) - y(span[0]) - 2, 22),
+                  left: `calc(${(lane / lanes) * 100}% + 2px)`,
+                  width: `calc(${100 / lanes}% - 4px)`,
+                };
+                const body = (
+                  <>
+                    <span className="block truncate font-medium">{item.title}</span>
+                    <span className="block truncate text-muted">{item.timeLabel}</span>
+                    {item.location ? <span className="block truncate text-muted">{item.location}</span> : null}
+                  </>
+                );
+                const className = "absolute overflow-hidden rounded-md border-l-2 border-accent bg-accent/15 px-1.5 py-1 text-left text-[11px] leading-tight";
+                return (
+                  <li key={item.id} style={style} className={className}>
+                    {onOpen ? (
+                      <button type="button" onClick={() => onOpen(item)} className="block h-full w-full text-left" title={`Edit ${item.title}`}>
+                        {body}
+                      </button>
+                    ) : (
+                      body
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

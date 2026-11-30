@@ -7,7 +7,10 @@ import {
   canRsvp,
   createEventInput,
   DEFAULT_EVENT_LENGTH_MS,
+  addDays,
+  eventDays,
   eventEnd,
+  formatTimeRange,
   listEventsInput,
   RSVP_STATUSES,
   rsvpInput,
@@ -15,7 +18,7 @@ import {
   type PermissionContext,
   type RsvpStatus,
 } from "@cs/core";
-import { and, asc, desc, eq, eventRsvps, events, inArray, memberships, sql, users, type Db } from "@cs/db";
+import { and, asc, desc, eq, eventRsvps, events, inArray, lt, memberships, sql, users, type Db } from "@cs/db";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { loadGroupAccess, requireGroupAction } from "../lib/access";
@@ -110,6 +113,40 @@ export const eventRouter = router({
       nextCursor: rows.length > input.limit ? input.cursor + input.limit : null,
     };
   }),
+
+  /**
+   * A group's events in one month, for the calendar view: everything that
+   * touches a day of it, in each event's own time zone, with the days it
+   * touches. Cancelled events stay, marked.
+   */
+  month: publicProcedure
+    .input(z.object({ groupId: z.string(), month: z.string().regex(/^\d{4}-\d{2}$/) }))
+    .query(async ({ ctx, input }) => {
+      const userId = ctx.user?.id ?? null;
+      const access = await loadGroupAccess(ctx.db, { id: input.groupId }, userId);
+      if (!access || !can(access.permissionContext, "group:read")) throw new TRPCError({ code: "FORBIDDEN" });
+
+      const first = `${input.month}-01`;
+      const next = addDays(first, 32).slice(0, 7) + "-01";
+      // A day either side covers every time zone; the exact days are checked per event below.
+      const from = new Date(`${addDays(first, -1)}T00:00:00Z`);
+      const to = new Date(`${addDays(next, 1)}T00:00:00Z`);
+      const rows = await ctx.db
+        .select()
+        .from(events)
+        .where(and(eq(events.groupId, input.groupId), lt(events.startsAt, to), sql`${endsAtOrDefault} > ${from.toISOString()}::timestamptz`))
+        .orderBy(asc(events.startsAt), asc(events.id))
+        .limit(300);
+
+      const rsvps = await viewerRsvps(ctx.db, rows.map((e) => e.id), userId);
+      return rows
+        .map((e) => ({
+          ...toEventView(e, access.permissionContext, rsvps.get(e.id) ?? null),
+          days: eventDays(e).filter((d) => d >= first && d < next),
+          startTimeLabel: formatTimeRange(e.startsAt, null, e.timeZone),
+        }))
+        .filter((e) => e.days.length > 0);
+    }),
 
   /** One event with its group, organizer and who's coming. */
   byId: publicProcedure.input(z.object({ eventId: z.string(), share: z.string().max(64).optional() })).query(async ({ ctx, input }) => {
