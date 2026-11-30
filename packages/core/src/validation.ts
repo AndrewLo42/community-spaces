@@ -28,6 +28,8 @@ import {
   type MemberRole,
 } from "./constants";
 import { isValidTimeZone, MAX_EVENT_CAPACITY, MAX_EVENT_DAYS, zonedTimeToUtc } from "./events";
+import { MAX_INTERVALS_PER_DAY, WEEKDAYS, type Weekday, type WeeklyHours } from "./hours";
+import { TIMES_OF_DAY } from "./scheduler";
 import { DEFAULT_RADIUS_MILES, RADIUS_OPTIONS_MILES, type RadiusMiles } from "./places";
 import { cleanTags, MAX_GROUP_TAGS, MAX_TAG_LENGTH, normalizeTag } from "./tags";
 
@@ -290,8 +292,22 @@ export const updateEventInput = z.object({ eventId: z.string().min(1) }).and(eve
 
 // ─── Event schedules ─────────────────────────────────────────────────────────
 
+/** Weekly opening hours, minutes per weekday; null when unknown. */
+const intervalSchema = z
+  .tuple([z.number().int().min(0).max(1440), z.number().int().min(0).max(1440)])
+  .refine(([open, close]) => open < close, "Closing has to be after opening");
+export const weeklyHoursSchema = z
+  .object(Object.fromEntries(WEEKDAYS.map((d) => [d, z.array(intervalSchema).max(MAX_INTERVALS_PER_DAY)])) as Record<
+    Weekday,
+    z.ZodArray<typeof intervalSchema>
+  >)
+  .transform((h) => h as WeeklyHours)
+  .nullable()
+  .default(null);
+
 /** One thing on an event's schedule, as the form sends it: a day and times in the event's zone. */
 const scheduleItemFields = {
+  hours: weeklyHoursSchema,
   title: z.string().trim().min(1, "Give it a name").max(120),
   date: dateSchema,
   startTime: timeSchema,
@@ -316,9 +332,23 @@ export const suggestScheduleItemInput = z
     eventId: z.string().min(1),
     date: dateSchema.or(z.literal("")).default(""),
     startTime: timeSchema.or(z.literal("")).default(""),
+    /** For an idea that could happen on any of several days: the last of them. */
+    untilDate: dateSchema.or(z.literal("")).default(""),
+    durationMinutes: z.number().int().min(15).max(12 * 60).nullable().default(null),
+    timeOfDay: z.enum(TIMES_OF_DAY).default("any"),
   })
   .refine((v) => v.date || !v.startTime, { path: ["date"], message: "Pick a day for that time" })
+  .refine((v) => !v.untilDate || (v.date && v.untilDate >= v.date), { path: ["untilDate"], message: "Pick a day after the first" })
   .refine((v) => v.startTime || !v.endTime, { path: ["startTime"], message: "Add a start time too" });
+/** The organizer takes proposed times for several suggestions at once. */
+export const acceptProposalsInput = z.object({
+  eventId: z.string().min(1),
+  items: z
+    .array(z.object({ itemId: z.string().min(1), date: dateSchema, startTime: timeSchema, endTime: timeSchema }))
+    .min(1)
+    .max(50),
+});
+
 export type SuggestScheduleItemFields = z.infer<typeof suggestScheduleItemInput>;
 
 export const listEventsInput = z.object({

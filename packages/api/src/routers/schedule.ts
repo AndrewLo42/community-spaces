@@ -1,11 +1,21 @@
 import {
+  acceptProposalsInput,
   addScheduleItemInput,
   canManageEvent,
+  formatDuration,
+  formatWeeklyHours,
+  hoursWarning,
+  planningDays,
+  proposeTimes,
+  TIME_OF_DAY_LABELS,
+  type BusySlot,
+  type Candidate,
   eventDays,
   eventEnd,
   formatDayLabel,
   formatTimeRange,
   MAX_OPEN_SUGGESTIONS,
+  DEFAULT_DURATION,
   MAX_SCHEDULE_ITEMS,
   suggestScheduleItemInput,
   updateScheduleItemInput,
@@ -13,7 +23,7 @@ import {
   zonedTimeToUtc,
   type ScheduleItemFields,
 } from "@cs/core";
-import { and, asc, count, desc, eq, ne, scheduleItems, scheduleVotes, sql, users, type Db, type events } from "@cs/db";
+import { and, asc, count, desc, eq, inArray, ne, scheduleItems, scheduleVotes, sql, users, type Db, type events } from "@cs/db";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { isComing, loadEventAccess } from "../lib/event-access";
@@ -35,6 +45,25 @@ function toInstants(event: EventRow, date: string, startTime: string, endTime: s
   return { startsAt, endsAt };
 }
 const itemTimes = (event: EventRow, f: ScheduleItemFields) => toInstants(event, f.date, f.startTime, f.endTime);
+
+/** A set time as wall-clock minutes on its day, in the event's zone; an end past midnight stops at midnight. */
+function wallMinutes(event: EventRow, startsAt: Date, endsAt: Date | null) {
+  const start = utcToZonedTime(startsAt, event.timeZone);
+  const startMin = toMinutes(start.time);
+  if (!endsAt) return { date: start.date, start: startMin, end: Math.min(startMin + DEFAULT_DURATION, 1440) };
+  const end = utcToZonedTime(endsAt, event.timeZone);
+  return { date: start.date, start: startMin, end: end.date === start.date ? toMinutes(end.time) : 1440 };
+}
+const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+const toTime = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/** "Sat, Dec 12 – Sun, Dec 13 · about 1h 30m · Afternoon", for a suggestion without a set time. */
+function flexibleLabel(r: ItemRow) {
+  const days = r.day ? (r.untilDay && r.untilDay !== r.day ? `${formatDayLabel(r.day)} – ${formatDayLabel(r.untilDay)}` : formatDayLabel(r.day)) : "Any day";
+  return [days, r.durationMinutes ? `about ${formatDuration(r.durationMinutes)}` : null, r.timeOfDay !== "any" ? TIME_OF_DAY_LABELS[r.timeOfDay] : null]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 /**
  * Who can do what with an event's schedule. Whoever manages the event edits
@@ -116,6 +145,7 @@ export const scheduleRouter = router({
     const view = ({ item: r, by }: (typeof rows)[number]) => {
       const start = r.startsAt ? utcToZonedTime(r.startsAt, event.timeZone) : null;
       const date = start?.date ?? r.day ?? "";
+      const wall = r.startsAt ? wallMinutes(event, r.startsAt, r.endsAt) : null;
       return {
         id: r.id,
         status: r.status,
@@ -130,9 +160,15 @@ export const scheduleRouter = router({
           ? r.status === "scheduled"
             ? formatTimeRange(r.startsAt, r.endsAt, event.timeZone)
             : `${formatDayLabel(date)}, ${formatTimeRange(r.startsAt, r.endsAt, event.timeZone)}`
-          : r.day
-            ? formatDayLabel(r.day)
-            : "Any time",
+          : flexibleLabel(r),
+        untilDate: r.untilDay ?? "",
+        durationMinutes: r.durationMinutes,
+        timeOfDay: r.timeOfDay,
+        hours: r.hours,
+        /** "Mon closed · Tue–Sun 10 AM–6 PM", when the place's hours are known. */
+        hoursLabel: r.hours ? formatWeeklyHours(r.hours) : null,
+        /** When a set time falls outside the place's hours. */
+        hoursWarning: r.hours && wall ? hoursWarning(r.hours, wall.date, wall.start, wall.end) : null,
         location: hidePlaces ? "" : r.location,
         link: hidePlaces ? "" : r.link,
         notes: r.notes,
@@ -172,6 +208,7 @@ export const scheduleRouter = router({
       .values({
         eventId,
         title: fields.title,
+        hours: fields.hours,
         location: fields.location,
         link: fields.link,
         notes: fields.notes,
@@ -190,7 +227,7 @@ export const scheduleRouter = router({
     if (item.status !== "scheduled") throw new TRPCError({ code: "BAD_REQUEST", message: "Add it to the schedule first" });
     await ctx.db
       .update(scheduleItems)
-      .set({ title: fields.title, location: fields.location, link: fields.link, notes: fields.notes, ...itemTimes(event, fields) })
+      .set({ title: fields.title, hours: fields.hours, location: fields.location, link: fields.link, notes: fields.notes, ...itemTimes(event, fields) })
       .where(eq(scheduleItems.id, itemId));
     return { id: itemId };
   }),
@@ -209,8 +246,8 @@ export const scheduleRouter = router({
   suggest: protectedProcedure.input(suggestScheduleItemInput).mutation(async ({ ctx, input }) => {
     const { event, canSuggest } = await scheduleAccess(ctx.db, input.eventId, ctx.user.id);
     if (!canSuggest) throw new TRPCError({ code: "FORBIDDEN" });
-    if (input.date && !eventDays(event).includes(input.date)) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "Pick one of the event's days" });
+    for (const day of [input.date, input.untilDate]) {
+      if (day && !eventDays(event).includes(day)) throw new TRPCError({ code: "BAD_REQUEST", message: "Pick one of the event's days" });
     }
     const [mine] = await ctx.db
       .select({ n: count() })
@@ -228,6 +265,11 @@ export const scheduleRouter = router({
         status: "suggested",
         title: input.title,
         day: input.date || null,
+        // A set time pins it; otherwise it's flexible across its days.
+        untilDay: times.startsAt ? null : input.untilDate || null,
+        durationMinutes: times.startsAt ? null : input.durationMinutes,
+        timeOfDay: times.startsAt ? "any" : input.timeOfDay,
+        hours: input.hours,
         ...times,
         location: input.location,
         link: input.link,
@@ -275,6 +317,8 @@ export const scheduleRouter = router({
       .set({
         status: "scheduled",
         title: fields.title,
+        hours: fields.hours,
+        untilDay: null,
         location: fields.location,
         link: fields.link,
         notes: fields.notes,
@@ -308,5 +352,85 @@ export const scheduleRouter = router({
     await ctx.db.update(scheduleItems).set({ status: "suggested" }).where(eq(scheduleItems.id, input.itemId));
     return { id: input.itemId };
   }),
-});
+  /**
+   * Proposed times for the open suggestions, around what's already on the
+   * schedule. Nothing changes until the organizer adds them.
+   */
+  proposeTimes: protectedProcedure.input(z.object({ eventId: z.string() })).query(async ({ ctx, input }) => {
+    const event = await loadForEditing(ctx.db, input.eventId, ctx.user.id);
+    const rows = await ctx.db
+      .select()
+      .from(scheduleItems)
+      .where(and(eq(scheduleItems.eventId, event.id), ne(scheduleItems.status, "declined")));
+    const dates = eventDays(event);
+    const first = utcToZonedTime(event.startsAt, event.timeZone);
+    const last = utcToZonedTime(eventEnd(event), event.timeZone);
+    const days = planningDays(dates, toMinutes(first.time), last.date === dates[dates.length - 1] ? toMinutes(last.time) : 1440);
 
+    const busy: BusySlot[] = rows
+      .filter((r) => r.status === "scheduled" && r.startsAt)
+      .map((r) => ({ ...wallMinutes(event, r.startsAt!, r.endsAt), title: r.title }));
+    const suggestions = rows.filter((r) => r.status === "suggested");
+    const candidates: Candidate[] = suggestions.map((r) => ({
+      id: r.id,
+      title: r.title,
+      votes: r.voteCount,
+      fixed: r.startsAt ? wallMinutes(event, r.startsAt, r.endsAt) : null,
+      from: r.day,
+      until: r.untilDay,
+      durationMinutes: r.durationMinutes,
+      timeOfDay: r.timeOfDay,
+      hours: r.hours,
+    }));
+    const { proposals, unplaced } = proposeTimes({ days, busy, candidates });
+    const title = new Map(suggestions.map((r) => [r.id, r.title]));
+    return {
+      proposals: proposals.map((p) => {
+        const startsAt = zonedTimeToUtc(p.date, toTime(p.start), event.timeZone)!;
+        const endsAt = zonedTimeToUtc(p.date, toTime(p.end), event.timeZone);
+        return {
+          itemId: p.id,
+          title: title.get(p.id) ?? "",
+          date: p.date,
+          startTime: toTime(p.start),
+          endTime: toTime(p.end),
+          label: `${formatDayLabel(p.date)}, ${formatTimeRange(startsAt, endsAt && endsAt > startsAt ? endsAt : null, event.timeZone)}`,
+          note: p.note,
+        };
+      }),
+      unplaced: unplaced.map((u) => ({ itemId: u.id, title: title.get(u.id) ?? "", reason: u.reason })),
+    };
+  }),
+
+  /** The organizer takes proposed times for several suggestions at once. */
+  acceptProposals: protectedProcedure.input(acceptProposalsInput).mutation(async ({ ctx, input }) => {
+    const event = await loadForEditing(ctx.db, input.eventId, ctx.user.id);
+    const ids = input.items.map((i) => i.itemId);
+    const rows = await ctx.db
+      .select()
+      .from(scheduleItems)
+      .where(and(eq(scheduleItems.eventId, event.id), eq(scheduleItems.status, "suggested"), inArray(scheduleItems.id, ids)));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const added: string[] = [];
+    for (const it of input.items) {
+      const row = byId.get(it.itemId);
+      if (!row) continue; // decided or withdrawn meanwhile
+      await ctx.db
+        .update(scheduleItems)
+        .set({ status: "scheduled", day: null, untilDay: null, ...toInstants(event, it.date, it.startTime, it.endTime) })
+        .where(and(eq(scheduleItems.id, row.id), eq(scheduleItems.status, "suggested")));
+      added.push(row.id);
+      if (row.createdById) {
+        await notify(ctx.db, [row.createdById], {
+          type: "schedule_added",
+          groupKey: `schedule_added:${row.id}`,
+          groupId: event.groupId,
+          eventId: event.id,
+          actorId: ctx.user.id,
+          data: { title: event.title, item: row.title },
+        });
+      }
+    }
+    return { added: added.length };
+  }),
+});

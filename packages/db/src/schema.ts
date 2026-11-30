@@ -14,6 +14,8 @@ import {
   REPORT_STATUSES,
   REPORT_TARGETS,
   RSVP_STATUSES,
+  type TimeOfDay,
+  type WeeklyHours,
 } from "@cs/core";
 import { relations, sql } from "drizzle-orm";
 import {
@@ -403,6 +405,14 @@ export const scheduleItems = pgTable(
     endsAt: timestamp("ends_at", { withTimezone: true }),
     /** The day a suggestion asks for ("2026-12-12"), with or without a time. */
     day: text("day"),
+    /** For a flexible suggestion: the last day it could happen on, after `day`. */
+    untilDay: text("until_day"),
+    /** How long it takes, for the scheduler; null = an hour. */
+    durationMinutes: integer("duration_minutes"),
+    /** "any", "morning", "afternoon" or "evening". */
+    timeOfDay: text("time_of_day").$type<TimeOfDay>().notNull().default("any"),
+    /** Weekly opening hours of the place, in the event's time zone, if known. */
+    hours: jsonb("hours").$type<WeeklyHours>(),
     location: text("location").notNull().default(""),
     link: text("link").notNull().default(""),
     notes: text("notes").notNull().default(""),

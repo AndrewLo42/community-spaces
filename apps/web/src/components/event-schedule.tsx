@@ -1,7 +1,21 @@
 "use client";
 
 import type { ScheduleView } from "@cs/api";
-import { useMutation } from "@tanstack/react-query";
+import {
+  dayHoursText,
+  DURATION_OPTIONS,
+  formatDuration,
+  hoursWarning,
+  parseDayHours,
+  TIME_OF_DAY_LABELS,
+  TIMES_OF_DAY,
+  WEEKDAY_LABELS,
+  WEEKDAYS,
+  type TimeOfDay,
+  type Weekday,
+  type WeeklyHours,
+} from "@cs/core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorMessage, fieldErrors } from "@/lib/errors";
@@ -10,7 +24,33 @@ import { useTRPC } from "@/trpc/client";
 import { Button, Field, Input, Select, Textarea, cx } from "./ui";
 
 type Item = ScheduleView["suggestions"][number];
-type ItemValues = { title: string; date: string; startTime: string; endTime: string; location: string; link: string; notes: string };
+type ItemValues = {
+  title: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  location: string;
+  link: string;
+  notes: string;
+  untilDate: string;
+  durationMinutes: string;
+  timeOfDay: TimeOfDay;
+  hoursText: Record<Weekday, string>;
+};
+const noHours = Object.fromEntries(WEEKDAYS.map((d) => [d, ""])) as Record<Weekday, string>;
+
+/** The hours editor's text as stored hours: null if every day is blank; once one is filled in, blank days are closed. */
+function readHours(text: Record<Weekday, string>): { hours: WeeklyHours | null; error: string | null } {
+  if (WEEKDAYS.every((d) => !text[d].trim())) return { hours: null, error: null };
+  const hours = {} as WeeklyHours;
+  for (const d of WEEKDAYS) {
+    const parsed = parseDayHours(text[d]);
+    if (!parsed) return { hours: null, error: `Couldn't read the ${WEEKDAY_LABELS[d]} hours. Try something like 10:00–18:00, or "closed".` };
+    hours[d] = parsed;
+  }
+  return { hours, error: null };
+}
+const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 type FormMode = { kind: "add" } | { kind: "suggest" } | { kind: "edit"; item: Item } | { kind: "accept"; item: Item };
 
 const votes = (n: number) => `${n} ${n === 1 ? "vote" : "votes"}`;
@@ -107,6 +147,7 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
                   : "The organizer decides what goes on the schedule."}
             </p>
           </div>
+          {canEdit ? <ProposedTimes eventId={eventId} count={suggestions.length} /> : null}
           <ul className="space-y-2">
             {suggestions.map(
               (s) =>
@@ -156,6 +197,8 @@ function ItemDetails({ item }: { item: Item }) {
         </p>
       ) : null}
       {item.notes ? <p className="whitespace-pre-line text-muted">{item.notes}</p> : null}
+      {item.hoursLabel ? <p className="text-xs text-muted">Hours: {item.hoursLabel}</p> : null}
+      {item.hoursWarning ? <p className="text-xs font-medium text-danger">{item.hoursWarning}</p> : null}
     </>
   );
 }
@@ -312,22 +355,77 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
   const errors = fieldErrors(mutation.error);
   const suggesting = mode.kind === "suggest";
   const item = mode.kind === "edit" || mode.kind === "accept" ? mode.item : null;
+  const [hoursError, setHoursError] = useState<string | null>(null);
 
-  const [values, setValues] = useState<ItemValues>(
-    item
-      ? { title: item.title, date: item.date, startTime: item.startTime, endTime: item.endTime, location: item.location, link: item.link, notes: item.notes }
-      : { title: "", date: suggesting || days.length > 1 ? "" : (days[0]?.date ?? ""), startTime: "", endTime: "", location: "", link: "", notes: "" },
-  );
-  const set = (key: keyof ItemValues) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value }));
+  const [values, setValues] = useState<ItemValues>(() => {
+    const hoursText = item?.hours ? (Object.fromEntries(WEEKDAYS.map((d) => [d, dayHoursText(item.hours![d])])) as Record<Weekday, string>) : noHours;
+    return item
+      ? {
+          title: item.title,
+          date: item.date,
+          startTime: item.startTime,
+          endTime: item.endTime,
+          location: item.location,
+          link: item.link,
+          notes: item.notes,
+          untilDate: item.untilDate,
+          durationMinutes: item.durationMinutes ? String(item.durationMinutes) : "",
+          timeOfDay: item.timeOfDay,
+          hoursText,
+        }
+      : {
+          title: "",
+          date: suggesting || days.length > 1 ? "" : (days[0]?.date ?? ""),
+          startTime: "",
+          endTime: "",
+          location: "",
+          link: "",
+          notes: "",
+          untilDate: "",
+          durationMinutes: "",
+          timeOfDay: "any",
+          hoursText,
+        };
+  });
+  const set = (key: "title" | "date" | "startTime" | "endTime" | "location" | "link" | "notes" | "untilDate" | "durationMinutes") =>
+    (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value }));
   const dayKnown = days.some((d) => d.date === values.date);
   // A suggestion can leave the day open; anything on the schedule needs one of the event's days.
   const showDay = suggesting || days.length > 1 || !dayKnown;
+  const flexible = suggesting && !values.startTime;
+  const laterDays = days.filter((d) => values.date && d.date > values.date);
+
+  // Heads-up when the chosen time is outside the place's hours.
+  const { hours } = readHours(values.hoursText);
+  const start = values.startTime ? toMinutes(values.startTime) : null;
+  const end = values.endTime && start !== null && toMinutes(values.endTime) > start ? toMinutes(values.endTime) : start !== null ? start + 60 : null;
+  const closedWarning = hours && dayKnown && start !== null && end !== null ? hoursWarning(hours, values.date, start, end) : null;
 
   function submit() {
-    if (mode.kind === "add") add.mutate({ eventId, ...values });
-    else if (mode.kind === "suggest") suggest.mutate({ eventId, ...values });
-    else if (mode.kind === "edit") update.mutate({ itemId: mode.item.id, ...values });
-    else accept.mutate({ itemId: mode.item.id, ...values });
+    const read = readHours(values.hoursText);
+    setHoursError(read.error);
+    if (read.error) return;
+    const base = {
+      title: values.title,
+      date: values.date,
+      startTime: values.startTime,
+      endTime: values.endTime,
+      location: values.location,
+      link: values.link,
+      notes: values.notes,
+      hours: read.hours,
+    };
+    if (mode.kind === "add") add.mutate({ eventId, ...base });
+    else if (mode.kind === "edit") update.mutate({ itemId: mode.item.id, ...base });
+    else if (mode.kind === "accept") accept.mutate({ itemId: mode.item.id, ...base });
+    else
+      suggest.mutate({
+        eventId,
+        ...base,
+        untilDate: flexible && values.untilDate > values.date ? values.untilDate : "",
+        durationMinutes: flexible && values.durationMinutes ? Number(values.durationMinutes) : null,
+        timeOfDay: flexible ? values.timeOfDay : "any",
+      });
   }
 
   return (
@@ -341,14 +439,17 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
       {mode.kind === "accept" ? (
         <p className="text-sm text-muted">Settle when it happens. You can tidy up the name and details too.</p>
       ) : suggesting ? (
-        <p className="text-sm text-muted">The organizer sees it, everyone can vote on it, and the organizer decides what goes on the schedule.</p>
+        <p className="text-sm text-muted">
+          The organizer sees it, everyone can vote on it, and the organizer decides what goes on the schedule. Leave the time blank if it could
+          happen whenever there's room.
+        </p>
       ) : null}
       <Field label={suggesting ? "Your idea" : "What"} error={errors.title}>
         <Input value={values.title} onChange={set("title")} placeholder="Dinner, Hike to the falls, Doors open…" required maxLength={120} autoFocus />
       </Field>
       <div className={cx("grid gap-4", showDay ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
         {showDay ? (
-          <Field label={suggesting ? "Day (optional)" : "Day"} error={errors.date}>
+          <Field label={suggesting ? (flexible && days.length > 1 ? "From (optional)" : "Day (optional)") : "Day"} error={errors.date}>
             <Select value={dayKnown ? values.date : ""} onChange={set("date")} required={!suggesting}>
               <option value="">{suggesting ? "Any day" : "Pick a day"}</option>
               {days.map((d) => (
@@ -366,6 +467,44 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
           <Input type="time" value={values.endTime} onChange={set("endTime")} />
         </Field>
       </div>
+      {closedWarning ? <p className="-mt-2 text-xs font-medium text-danger">Heads up: {closedWarning}.</p> : null}
+
+      {flexible ? (
+        <div className="grid gap-4 sm:grid-cols-3">
+          {laterDays.length ? (
+            <Field label="Until (optional)" hint="If it could happen on any of these days." error={errors.untilDate}>
+              <Select value={values.untilDate} onChange={set("untilDate")}>
+                <option value="">Just that day</option>
+                {laterDays.map((d) => (
+                  <option key={d.date} value={d.date}>
+                    {d.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
+          <Field label="Takes about" error={errors.durationMinutes}>
+            <Select value={values.durationMinutes} onChange={set("durationMinutes")}>
+              <option value="">Not sure</option>
+              {DURATION_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  {formatDuration(m)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Best time" error={errors.timeOfDay}>
+            <Select value={values.timeOfDay} onChange={(e) => setValues((v) => ({ ...v, timeOfDay: e.target.value as TimeOfDay }))}>
+              {TIMES_OF_DAY.map((t) => (
+                <option key={t} value={t}>
+                  {TIME_OF_DAY_LABELS[t]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+      ) : null}
+
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Where (optional)" error={errors.location}>
           <Input value={values.location} onChange={set("location")} maxLength={200} />
@@ -382,6 +521,7 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
           maxLength={1000}
         />
       </Field>
+      <HoursEditor value={values.hoursText} onChange={(hoursText) => setValues((v) => ({ ...v, hoursText }))} error={hoursError} />
       {mutation.error && !Object.keys(errors).length ? <p className="text-sm text-danger">{errorMessage(mutation.error)}</p> : null}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onDone}>
@@ -392,5 +532,115 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Opening hours, one line per weekday, tucked away until someone needs them. */
+function HoursEditor({ value, onChange, error }: { value: Record<Weekday, string>; onChange: (v: Record<Weekday, string>) => void; error: string | null }) {
+  const filled = WEEKDAYS.filter((d) => value[d].trim()).length;
+  return (
+    <details className="rounded-lg border border-line px-3 py-2 text-sm" open={filled > 0 || error !== null}>
+      <summary className="cursor-pointer font-medium">
+        Opening hours (optional){filled ? <span className="font-normal text-muted"> · added</span> : null}
+      </summary>
+      <p className="mt-2 text-xs text-muted">
+        For a museum, market or restaurant, so times can be planned while it's open. Write each day like 10:00–18:00 or 9–12, 14–17. Leave
+        them all blank if you don't know; once one day is filled in, blank days count as closed.
+      </p>
+      <div className="mt-3 grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+        {WEEKDAYS.map((d) => (
+          <label key={d} className="contents">
+            <span className="text-muted">{WEEKDAY_LABELS[d]}</span>
+            <Input value={value[d]} onChange={(e) => onChange({ ...value, [d]: e.target.value })} placeholder="10:00–18:00 or closed" maxLength={60} />
+          </label>
+        ))}
+      </div>
+      {error ? <p className="mt-2 text-xs text-danger">{error}</p> : null}
+    </details>
+  );
+}
+
+/**
+ * The scheduler's proposals for the open suggestions: most-voted first,
+ * around the schedule, inside opening hours. Nothing changes until the
+ * organizer adds them, one at a time or all at once.
+ */
+function ProposedTimes({ eventId, count }: { eventId: string; count: number }) {
+  const trpc = useTRPC();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const proposals = useQuery({ ...trpc.schedule.proposeTimes.queryOptions({ eventId }), enabled: open });
+  const accept = useMutation(
+    trpc.schedule.acceptProposals.mutationOptions({
+      onSuccess: () => {
+        void queryClient.invalidateQueries(trpc.schedule.proposeTimes.queryFilter({ eventId }));
+        router.refresh();
+      },
+    }),
+  );
+
+  if (!open) {
+    return (
+      <Button variant="secondary" onClick={() => setOpen(true)}>
+        Find times for {count === 1 ? "it" : `these ${count}`}
+      </Button>
+    );
+  }
+
+  const data = proposals.data;
+  const take = (items: NonNullable<typeof data>["proposals"]) =>
+    accept.mutate({ eventId, items: items.map(({ itemId, date, startTime, endTime }) => ({ itemId, date, startTime, endTime })) });
+
+  return (
+    <div className="space-y-3 rounded-lg border border-accent/40 bg-accent/5 p-4 text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="font-semibold">Proposed times</h4>
+        <Button variant="ghost" onClick={() => setOpen(false)}>
+          Close
+        </Button>
+      </div>
+      <p className="text-xs text-muted">
+        Fitted around the schedule, most-voted first, in each idea's best part of the day and inside opening hours where known, with 15 minutes
+        between things. Nothing changes until you add them.
+      </p>
+      {proposals.isPending ? <p className="text-muted">Working it out…</p> : null}
+      {proposals.error ? <p className="text-danger">{errorMessage(proposals.error)}</p> : null}
+      {data && data.proposals.length === 0 && data.unplaced.length === 0 ? <p className="text-muted">No open suggestions left.</p> : null}
+      {data?.proposals.length ? (
+        <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
+          {data.proposals.map((p) => (
+            <li key={p.itemId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <div className="min-w-0">
+                <p className="font-medium">{p.title}</p>
+                <p className="text-muted">{p.label}</p>
+                {p.note ? <p className="text-xs font-medium text-danger">{p.note}</p> : null}
+              </div>
+              <Button variant="secondary" disabled={accept.isPending} onClick={() => take([p])}>
+                Add
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {data?.unplaced.length ? (
+        <div className="space-y-1">
+          <p className="font-medium">Couldn't fit</p>
+          <ul className="space-y-1 text-muted">
+            {data.unplaced.map((u) => (
+              <li key={u.itemId}>
+                <span className="text-fg">{u.title}</span>: {u.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {accept.error ? <p className="text-danger">{errorMessage(accept.error)}</p> : null}
+      {data && data.proposals.length > 1 ? (
+        <Button disabled={accept.isPending} onClick={() => take(data.proposals)}>
+          {accept.isPending ? "Adding…" : `Add all ${data.proposals.length}`}
+        </Button>
+      ) : null}
+    </div>
   );
 }
