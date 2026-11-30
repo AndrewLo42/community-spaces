@@ -2,41 +2,62 @@ import {
   addScheduleItemInput,
   canManageEvent,
   eventDays,
+  eventEnd,
   formatDayLabel,
   formatTimeRange,
+  MAX_OPEN_SUGGESTIONS,
   MAX_SCHEDULE_ITEMS,
+  suggestScheduleItemInput,
   updateScheduleItemInput,
   utcToZonedTime,
   zonedTimeToUtc,
   type ScheduleItemFields,
 } from "@cs/core";
-import { and, asc, count, eq, scheduleItems, type Db, type events } from "@cs/db";
+import { and, asc, count, desc, eq, ne, scheduleItems, scheduleVotes, sql, users, type Db, type events } from "@cs/db";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { isComing, loadEventAccess } from "../lib/event-access";
+import { notify } from "../lib/notify";
 import { protectedProcedure, publicProcedure, router } from "../trpc";
 
 type EventRow = typeof events.$inferSelect;
+type ItemRow = typeof scheduleItems.$inferSelect;
 
-/** The form's day and wall-clock times as instants in the event's zone. An end before the start runs past midnight. */
-function itemTimes(event: EventRow, fields: ScheduleItemFields) {
-  const days = eventDays(event);
-  if (!days.includes(fields.date)) {
+/** A day and wall-clock times as instants in the event's zone. An end before the start runs past midnight. */
+function toInstants(event: EventRow, date: string, startTime: string, endTime: string) {
+  if (!eventDays(event).includes(date)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Pick one of the event's days" });
   }
-  const startsAt = zonedTimeToUtc(fields.date, fields.startTime, event.timeZone);
+  const startsAt = zonedTimeToUtc(date, startTime, event.timeZone);
   if (!startsAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Pick a time" });
-  let endsAt = fields.endTime ? zonedTimeToUtc(fields.date, fields.endTime, event.timeZone) : null;
+  let endsAt = endTime ? zonedTimeToUtc(date, endTime, event.timeZone) : null;
   if (endsAt && endsAt <= startsAt) endsAt = new Date(endsAt.getTime() + 24 * 3_600_000);
   return { startsAt, endsAt };
 }
+const itemTimes = (event: EventRow, f: ScheduleItemFields) => toInstants(event, f.date, f.startTime, f.endTime);
 
-/** Whoever manages the event edits its schedule, while it's still on. */
+/**
+ * Who can do what with an event's schedule. Whoever manages the event edits
+ * it and decides on suggestions; members and anyone coming (guests included)
+ * suggest and vote, until it's over or called off.
+ */
+async function scheduleAccess(db: Db, eventId: string, userId: string | null, share?: string) {
+  const access = await loadEventAccess(db, eventId, userId, share);
+  const { event, guest, permissionContext } = access;
+  const open = !event.cancelledAt && eventEnd(event) > new Date();
+  const coming = userId ? await isComing(db, event.id, userId) : false;
+  const member = permissionContext.membership?.status === "active";
+  return {
+    ...access,
+    coming,
+    canEdit: !guest && !event.cancelledAt && canManageEvent(permissionContext, event),
+    canSuggest: open && userId !== null && (member || coming),
+  };
+}
+
 async function loadForEditing(db: Db, eventId: string, userId: string) {
-  const access = await loadEventAccess(db, eventId, userId);
-  if (access.guest || access.event.cancelledAt || !canManageEvent(access.permissionContext, access.event)) {
-    throw new TRPCError({ code: "FORBIDDEN" });
-  }
+  const access = await scheduleAccess(db, eventId, userId);
+  if (!access.canEdit) throw new TRPCError({ code: "FORBIDDEN" });
   return access.event;
 }
 
@@ -46,55 +67,106 @@ async function loadItem(db: Db, itemId: string) {
   return item;
 }
 
+/** Loads a suggestion for the organizer to decide on. */
+async function loadSuggestionForDeciding(db: Db, itemId: string, userId: string, statuses: ItemRow["status"][]) {
+  const item = await loadItem(db, itemId);
+  const event = await loadForEditing(db, item.eventId, userId);
+  if (!statuses.includes(item.status)) throw new TRPCError({ code: "BAD_REQUEST", message: "That was already decided" });
+  return { item, event };
+}
+
+async function countItems(db: Db, eventId: string) {
+  const [row] = await db
+    .select({ n: count() })
+    .from(scheduleItems)
+    .where(and(eq(scheduleItems.eventId, eventId), ne(scheduleItems.status, "declined")));
+  if ((row?.n ?? 0) >= MAX_SCHEDULE_ITEMS) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: `A schedule can have up to ${MAX_SCHEDULE_ITEMS} items, suggestions included` });
+  }
+}
+
 export const scheduleRouter = router({
   /**
-   * An event's schedule by day. Anyone who can see the event sees it; guests
-   * whose shared page hides the address don't get the places either, until
-   * they RSVP.
+   * An event's schedule by day, plus open suggestions, most backed first.
+   * Guests whose shared page hides the address don't get places until they
+   * RSVP, and never see who suggested what (they don't see who's coming either).
    */
   list: publicProcedure.input(z.object({ eventId: z.string(), share: z.string().max(64).optional() })).query(async ({ ctx, input }) => {
     const userId = ctx.user?.id ?? null;
-    const { event, guest, permissionContext } = await loadEventAccess(ctx.db, input.eventId, userId, input.share);
-    const hidePlaces = guest && !event.shareLocation && !(userId && (await isComing(ctx.db, event.id, userId)));
+    const { event, guest, coming, canEdit, canSuggest } = await scheduleAccess(ctx.db, input.eventId, userId, input.share);
+    const hidePlaces = guest && !event.shareLocation && !coming;
     const rows = await ctx.db
-      .select()
+      .select({ item: scheduleItems, by: { id: users.id, name: users.name } })
       .from(scheduleItems)
+      .leftJoin(users, eq(users.id, scheduleItems.createdById))
       .where(eq(scheduleItems.eventId, event.id))
-      .orderBy(asc(scheduleItems.startsAt), asc(scheduleItems.createdAt));
+      .orderBy(asc(scheduleItems.startsAt), desc(scheduleItems.voteCount), asc(scheduleItems.createdAt));
+    const voted = new Set(
+      userId && rows.some((r) => r.item.status === "suggested")
+        ? (
+            await ctx.db
+              .select({ itemId: scheduleVotes.itemId })
+              .from(scheduleVotes)
+              .innerJoin(scheduleItems, eq(scheduleItems.id, scheduleVotes.itemId))
+              .where(and(eq(scheduleItems.eventId, event.id), eq(scheduleVotes.userId, userId)))
+          ).map((v) => v.itemId)
+        : [],
+    );
 
-    const items = rows.map((r) => {
-      const start = utcToZonedTime(r.startsAt, event.timeZone);
+    const view = ({ item: r, by }: (typeof rows)[number]) => {
+      const start = r.startsAt ? utcToZonedTime(r.startsAt, event.timeZone) : null;
+      const date = start?.date ?? r.day ?? "";
       return {
         id: r.id,
+        status: r.status,
         title: r.title,
         startsAt: r.startsAt,
         endsAt: r.endsAt,
-        date: start.date,
-        startTime: start.time,
+        date,
+        startTime: start?.time ?? "",
         endTime: r.endsAt ? utcToZonedTime(r.endsAt, event.timeZone).time : "",
-        timeLabel: formatTimeRange(r.startsAt, r.endsAt, event.timeZone),
+        /** "9:30 – 11:00 AM", "Sat, Dec 12, 10:00 AM" for a suggestion, or "Any time". */
+        timeLabel: r.startsAt
+          ? r.status === "scheduled"
+            ? formatTimeRange(r.startsAt, r.endsAt, event.timeZone)
+            : `${formatDayLabel(date)}, ${formatTimeRange(r.startsAt, r.endsAt, event.timeZone)}`
+          : r.day
+            ? formatDayLabel(r.day)
+            : "Any time",
         location: hidePlaces ? "" : r.location,
         link: hidePlaces ? "" : r.link,
         notes: r.notes,
+        suggestedBy: guest || !by ? null : by,
+        voteCount: r.voteCount,
+        voted: voted.has(r.id),
+        /** Whoever suggested it can take it back while it's open. */
+        canWithdraw: r.status === "suggested" && userId !== null && r.createdById === userId,
       };
-    });
+    };
+
+    const scheduled = rows.filter((r) => r.item.status === "scheduled").map(view);
     const days = eventDays(event);
     return {
-      days: days.map((date) => ({ date, label: formatDayLabel(date), items: items.filter((i) => i.date === date) })),
+      days: days.map((date) => ({ date, label: formatDayLabel(date), items: scheduled.filter((i) => i.date === date) })),
       /** Items left outside after the event's dates moved, so they can be fixed or removed. */
-      outside: items.filter((i) => !days.includes(i.date)),
-      canEdit: !guest && !event.cancelledAt && canManageEvent(permissionContext, event),
-      placesHidden: hidePlaces && rows.some((r) => r.location || r.link),
+      outside: scheduled.filter((i) => !days.includes(i.date)),
+      suggestions: rows
+        .filter((r) => r.item.status === "suggested")
+        .map(view)
+        .sort((a, b) => b.voteCount - a.voteCount),
+      /** Declined suggestions, for the organizer to bring back if they change their mind. */
+      declined: canEdit ? rows.filter((r) => r.item.status === "declined").map(view) : [],
+      canEdit,
+      canSuggest,
+      placesHidden: hidePlaces && rows.some((r) => r.item.location || r.item.link),
     };
   }),
 
+  /** The organizer puts something straight on the schedule. */
   add: protectedProcedure.input(addScheduleItemInput).mutation(async ({ ctx, input }) => {
     const { eventId, ...fields } = input;
     const event = await loadForEditing(ctx.db, eventId, ctx.user.id);
-    const [{ n }] = (await ctx.db.select({ n: count() }).from(scheduleItems).where(eq(scheduleItems.eventId, eventId))) as [{ n: number }];
-    if (n >= MAX_SCHEDULE_ITEMS) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `A schedule can have up to ${MAX_SCHEDULE_ITEMS} items` });
-    }
+    await countItems(ctx.db, eventId);
     const [item] = await ctx.db
       .insert(scheduleItems)
       .values({
@@ -110,10 +182,12 @@ export const scheduleRouter = router({
     return item!;
   }),
 
+  /** Changes something on the schedule. */
   update: protectedProcedure.input(updateScheduleItemInput).mutation(async ({ ctx, input }) => {
     const { itemId, ...fields } = input;
     const item = await loadItem(ctx.db, itemId);
     const event = await loadForEditing(ctx.db, item.eventId, ctx.user.id);
+    if (item.status !== "scheduled") throw new TRPCError({ code: "BAD_REQUEST", message: "Add it to the schedule first" });
     await ctx.db
       .update(scheduleItems)
       .set({ title: fields.title, location: fields.location, link: fields.link, notes: fields.notes, ...itemTimes(event, fields) })
@@ -121,10 +195,118 @@ export const scheduleRouter = router({
     return { id: itemId };
   }),
 
+  /** Takes something off: the organizer, anything; whoever suggested something, their open suggestion. */
   remove: protectedProcedure.input(z.object({ itemId: z.string() })).mutation(async ({ ctx, input }) => {
     const item = await loadItem(ctx.db, input.itemId);
-    await loadForEditing(ctx.db, item.eventId, ctx.user.id);
-    await ctx.db.delete(scheduleItems).where(and(eq(scheduleItems.id, item.id), eq(scheduleItems.eventId, item.eventId)));
+    const ownSuggestion = item.status === "suggested" && item.createdById === ctx.user.id;
+    if (ownSuggestion) await scheduleAccess(ctx.db, item.eventId, ctx.user.id);
+    else await loadForEditing(ctx.db, item.eventId, ctx.user.id);
+    await ctx.db.delete(scheduleItems).where(eq(scheduleItems.id, item.id));
     return { id: item.id };
   }),
+
+  /** Someone suggests something for the schedule; the organizer hears about it. */
+  suggest: protectedProcedure.input(suggestScheduleItemInput).mutation(async ({ ctx, input }) => {
+    const { event, canSuggest } = await scheduleAccess(ctx.db, input.eventId, ctx.user.id);
+    if (!canSuggest) throw new TRPCError({ code: "FORBIDDEN" });
+    if (input.date && !eventDays(event).includes(input.date)) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Pick one of the event's days" });
+    }
+    const [mine] = await ctx.db
+      .select({ n: count() })
+      .from(scheduleItems)
+      .where(and(eq(scheduleItems.eventId, event.id), eq(scheduleItems.createdById, ctx.user.id), eq(scheduleItems.status, "suggested")));
+    if ((mine?.n ?? 0) >= MAX_OPEN_SUGGESTIONS) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: `You can have ${MAX_OPEN_SUGGESTIONS} open suggestions at a time` });
+    }
+    await countItems(ctx.db, event.id);
+    const times = input.date && input.startTime ? toInstants(event, input.date, input.startTime, input.endTime) : { startsAt: null, endsAt: null };
+    const [item] = await ctx.db
+      .insert(scheduleItems)
+      .values({
+        eventId: event.id,
+        status: "suggested",
+        title: input.title,
+        day: input.date || null,
+        ...times,
+        location: input.location,
+        link: input.link,
+        notes: input.notes,
+        createdById: ctx.user.id,
+      })
+      .returning({ id: scheduleItems.id });
+    if (event.createdById) {
+      await notify(ctx.db, [event.createdById], {
+        type: "schedule_suggestion",
+        groupKey: `schedule_suggestion:${event.id}`,
+        groupId: event.groupId,
+        eventId: event.id,
+        actorId: ctx.user.id,
+        data: { title: event.title, item: input.title },
+      });
+    }
+    return item!;
+  }),
+
+  /** Backs a suggestion, or takes the vote back. One each. */
+  vote: protectedProcedure.input(z.object({ itemId: z.string(), on: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const item = await loadItem(ctx.db, input.itemId);
+    const { canSuggest } = await scheduleAccess(ctx.db, item.eventId, ctx.user.id);
+    if (!canSuggest) throw new TRPCError({ code: "FORBIDDEN" });
+    if (item.status !== "suggested") throw new TRPCError({ code: "BAD_REQUEST", message: "Voting on this is over" });
+    await ctx.db.transaction(async (tx) => {
+      if (input.on) await tx.insert(scheduleVotes).values({ itemId: item.id, userId: ctx.user.id }).onConflictDoNothing();
+      else await tx.delete(scheduleVotes).where(and(eq(scheduleVotes.itemId, item.id), eq(scheduleVotes.userId, ctx.user.id)));
+      await tx
+        .update(scheduleItems)
+        .set({ voteCount: sql`(select count(*) from ${scheduleVotes} where ${scheduleVotes.itemId} = ${item.id})` })
+        .where(eq(scheduleItems.id, item.id));
+    });
+    const [after] = await ctx.db.select({ voteCount: scheduleItems.voteCount }).from(scheduleItems).where(eq(scheduleItems.id, item.id));
+    return { voteCount: after?.voteCount ?? 0 };
+  }),
+
+  /** The organizer puts a suggestion on the schedule, settling its time (and tidying it up if needed). */
+  accept: protectedProcedure.input(updateScheduleItemInput).mutation(async ({ ctx, input }) => {
+    const { itemId, ...fields } = input;
+    const { item, event } = await loadSuggestionForDeciding(ctx.db, itemId, ctx.user.id, ["suggested"]);
+    await ctx.db
+      .update(scheduleItems)
+      .set({
+        status: "scheduled",
+        title: fields.title,
+        location: fields.location,
+        link: fields.link,
+        notes: fields.notes,
+        day: null,
+        ...itemTimes(event, fields),
+      })
+      .where(eq(scheduleItems.id, itemId));
+    if (item.createdById) {
+      await notify(ctx.db, [item.createdById], {
+        type: "schedule_added",
+        groupKey: `schedule_added:${item.id}`,
+        groupId: event.groupId,
+        eventId: event.id,
+        actorId: ctx.user.id,
+        data: { title: event.title, item: fields.title },
+      });
+    }
+    return { id: itemId };
+  }),
+
+  /** Not this time. Declined suggestions stay where the organizer can bring them back. */
+  decline: protectedProcedure.input(z.object({ itemId: z.string() })).mutation(async ({ ctx, input }) => {
+    await loadSuggestionForDeciding(ctx.db, input.itemId, ctx.user.id, ["suggested"]);
+    await ctx.db.update(scheduleItems).set({ status: "declined" }).where(eq(scheduleItems.id, input.itemId));
+    return { id: input.itemId };
+  }),
+
+  restore: protectedProcedure.input(z.object({ itemId: z.string() })).mutation(async ({ ctx, input }) => {
+    const { item } = await loadSuggestionForDeciding(ctx.db, input.itemId, ctx.user.id, ["declined"]);
+    await countItems(ctx.db, item.eventId);
+    await ctx.db.update(scheduleItems).set({ status: "suggested" }).where(eq(scheduleItems.id, input.itemId));
+    return { id: input.itemId };
+  }),
 });
+

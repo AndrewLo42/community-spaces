@@ -67,6 +67,13 @@ export function describeNotification(n: NotificationSummary): string {
       return `Cancelled: ${n.data?.title ?? "an event you were going to"}${n.data?.when ? `, ${n.data.when}` : ""}`;
     case "event_rsvp":
       return `${actors(n)} RSVP'd to ${n.data?.title ?? "your event"}`;
+    case "schedule_suggestion":
+      // Several people's suggestions share one notice, so only a lone one is named.
+      return n.actorCount > 1 || !n.data?.item
+        ? `${actors(n)} made suggestions for ${n.data?.title ?? "your event"}`
+        : `${actors(n)} suggested ${n.data.item} for ${n.data?.title ?? "your event"}`;
+    case "schedule_added":
+      return `${n.data?.item ?? "Your suggestion"} is on the schedule for ${n.data?.title ?? "the event"}`;
   }
 }
 
@@ -79,6 +86,8 @@ export function notificationHref(n: Pick<NotificationSummary, "type" | "postId" 
     case "event_changed":
     case "event_cancelled":
     case "event_rsvp":
+    case "schedule_suggestion":
+    case "schedule_added":
     case "reply":
     case "post_approved":
       return n.postId ? `/p/${n.postId}` : n.eventId ? `/e/${n.eventId}` : "/";

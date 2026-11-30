@@ -309,6 +309,18 @@ export const addScheduleItemInput = z.object({ eventId: z.string().min(1), ...sc
 export const updateScheduleItemInput = z.object({ itemId: z.string().min(1), ...scheduleItemFields });
 export type ScheduleItemFields = z.infer<z.ZodObject<typeof scheduleItemFields>>;
 
+/** A suggestion for the schedule: when is optional, a day alone, or a day and time. */
+export const suggestScheduleItemInput = z
+  .object({
+    ...scheduleItemFields,
+    eventId: z.string().min(1),
+    date: dateSchema.or(z.literal("")).default(""),
+    startTime: timeSchema.or(z.literal("")).default(""),
+  })
+  .refine((v) => v.date || !v.startTime, { path: ["date"], message: "Pick a day for that time" })
+  .refine((v) => v.startTime || !v.endTime, { path: ["startTime"], message: "Add a start time too" });
+export type SuggestScheduleItemFields = z.infer<typeof suggestScheduleItemInput>;
+
 export const listEventsInput = z.object({
   groupId: z.string().min(1),
   when: z.enum(["upcoming", "past"]).default("upcoming"),

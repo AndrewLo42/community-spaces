@@ -10,8 +10,11 @@ export const MAX_EVENT_CAPACITY = 10_000;
 /** The longest an event can run: long enough for a trip or a festival, short enough to schedule. */
 export const MAX_EVENT_DAYS = 30;
 
-/** Items in one event's schedule. */
+/** Items in one event's schedule, counting open suggestions. */
 export const MAX_SCHEDULE_ITEMS = 100;
+
+/** Open suggestions one person can have on an event at a time. */
+export const MAX_OPEN_SUGGESTIONS = 10;
 
 export function isValidTimeZone(timeZone: string): boolean {
   try {

@@ -335,6 +335,8 @@ export const reports = pgTable(
   ],
 );
 
+/** A suggestion waits for the organizer, who puts it on the schedule or declines it. */
+export const scheduleItemStatus = pgEnum("schedule_item_status", ["suggested", "scheduled", "declined"]);
 export const rsvpStatus = pgEnum("rsvp_status", RSVP_STATUSES);
 
 /**
@@ -394,16 +396,37 @@ export const scheduleItems = pgTable(
     eventId: text("event_id")
       .notNull()
       .references(() => events.id, { onDelete: "cascade" }),
+    status: scheduleItemStatus("status").notNull().default("scheduled"),
     title: text("title").notNull(),
-    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    /** Set for everything on the schedule; a suggestion may leave it out. */
+    startsAt: timestamp("starts_at", { withTimezone: true }),
     endsAt: timestamp("ends_at", { withTimezone: true }),
+    /** The day a suggestion asks for ("2026-12-12"), with or without a time. */
+    day: text("day"),
     location: text("location").notNull().default(""),
     link: text("link").notNull().default(""),
     notes: text("notes").notNull().default(""),
+    /** Who added it, or for a suggestion, who suggested it. */
     createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    voteCount: integer("vote_count").notNull().default(0),
     ...timestamps,
   },
   (t) => [index("schedule_items_event_idx").on(t.eventId, t.startsAt)],
+);
+
+/** One person backing a suggestion; at most one each. */
+export const scheduleVotes = pgTable(
+  "schedule_votes",
+  {
+    itemId: text("item_id")
+      .notNull()
+      .references(() => scheduleItems.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.userId] })],
 );
 
 /**

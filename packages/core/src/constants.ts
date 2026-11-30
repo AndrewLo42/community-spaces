@@ -98,6 +98,8 @@ export const NOTIFICATION_TYPES = [
   "event_changed", // an event you're coming to has a new time or place
   "event_cancelled", // an event you're coming to was called off
   "event_rsvp", // organizers: people said they're coming
+  "schedule_suggestion", // organizers: someone suggested something for an event's schedule
+  "schedule_added", // your suggestion made it onto the schedule
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -109,6 +111,11 @@ export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export const NOTIFICATION_SETTINGS = {
   rsvps: { label: "RSVPs to your events", description: "When someone says they're going or might come.", types: ["event_rsvp"] },
   comments: { label: "Comments and replies", description: "On your posts and events, and replies to your comments.", types: ["comment", "event_comment", "reply"] },
+  suggestions: {
+    label: "Schedule suggestions",
+    description: "When someone suggests something for an event you're planning, or yours makes the schedule.",
+    types: ["schedule_suggestion", "schedule_added"],
+  },
   polls: { label: "New polls", description: "When a group or an event you're coming to starts a poll.", types: ["poll"] },
 } as const satisfies Record<string, { label: string; description: string; types: readonly NotificationType[] }>;
 export type NotificationSetting = keyof typeof NOTIFICATION_SETTINGS;
