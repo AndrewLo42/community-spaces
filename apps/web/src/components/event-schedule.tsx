@@ -2,6 +2,7 @@
 
 import type { ScheduleView } from "@cs/api";
 import {
+  CURRENCIES,
   dayHoursText,
   DURATION_OPTIONS,
   formatDuration,
@@ -11,6 +12,7 @@ import {
   TIMES_OF_DAY,
   WEEKDAY_LABELS,
   WEEKDAYS,
+  type Currency,
   type TimeOfDay,
   type Weekday,
   type WeeklyHours,
@@ -36,6 +38,9 @@ type ItemValues = {
   durationMinutes: string;
   timeOfDay: TimeOfDay;
   hoursText: Record<Weekday, string>;
+  /** Per person, as typed: "40", "12.50"; blank when free or unknown. */
+  cost: string;
+  currency: Currency;
 };
 const noHours = Object.fromEntries(WEEKDAYS.map((d) => [d, ""])) as Record<Weekday, string>;
 
@@ -85,6 +90,15 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
         </h2>
         {total || suggestions.length ? <p className="text-xs text-muted">Times are {timeZoneLabel}</p> : null}
       </div>
+      {schedule.cost ? (
+        <p className="text-sm">
+          <span className="font-medium">{schedule.cost.label}</span>
+          <span className="text-muted">
+            {" "}
+            for the {schedule.cost.priced} {schedule.cost.priced === 1 ? "item" : "items"} on the schedule with a cost
+          </span>
+        </p>
+      ) : null}
 
       {total === 0 ? (
         <p className="rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">
@@ -197,6 +211,7 @@ function ItemDetails({ item }: { item: Item }) {
         </p>
       ) : null}
       {item.notes ? <p className="whitespace-pre-line text-muted">{item.notes}</p> : null}
+      {item.costLabel ? <p className="text-xs font-medium text-muted">{item.costLabel}</p> : null}
       {item.hoursLabel ? <p className="text-xs text-muted">Hours: {item.hoursLabel}</p> : null}
       {item.hoursWarning ? <p className="text-xs font-medium text-danger">{item.hoursWarning}</p> : null}
     </>
@@ -372,6 +387,8 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
           durationMinutes: item.durationMinutes ? String(item.durationMinutes) : "",
           timeOfDay: item.timeOfDay,
           hoursText,
+          cost: item.costCents === null ? "" : String(item.costCents / 100),
+          currency: item.currency as Currency,
         }
       : {
           title: "",
@@ -385,9 +402,11 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
           durationMinutes: "",
           timeOfDay: "any",
           hoursText,
+          cost: "",
+          currency: "USD",
         };
   });
-  const set = (key: "title" | "date" | "startTime" | "endTime" | "location" | "link" | "notes" | "untilDate" | "durationMinutes") =>
+  const set = (key: "title" | "date" | "startTime" | "endTime" | "location" | "link" | "notes" | "untilDate" | "durationMinutes" | "cost") =>
     (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value }));
   const dayKnown = days.some((d) => d.date === values.date);
   // A suggestion can leave the day open; anything on the schedule needs one of the event's days.
@@ -414,6 +433,8 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
       link: values.link,
       notes: values.notes,
       hours: read.hours,
+      costCents: values.cost.trim() ? Math.round(Number(values.cost) * 100) : null,
+      currency: values.currency,
     };
     if (mode.kind === "add") add.mutate({ eventId, ...base });
     else if (mode.kind === "edit") update.mutate({ itemId: mode.item.id, ...base });
@@ -511,6 +532,20 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
         </Field>
         <Field label="Link (optional)" hint="Tickets, a menu, a map." error={errors.link}>
           <Input type="url" value={values.link} onChange={set("link")} placeholder="https://" maxLength={500} />
+        </Field>
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-4 sm:w-1/2">
+        <Field label="Cost per person (optional)" hint="0 if it's free." error={errors.costCents}>
+          <Input type="number" inputMode="decimal" min={0} step="0.01" value={values.cost} onChange={set("cost")} placeholder="40" />
+        </Field>
+        <Field label="Currency" error={errors.currency}>
+          <Select value={values.currency} onChange={(e) => setValues((v) => ({ ...v, currency: e.target.value as Currency }))}>
+            {CURRENCIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </Select>
         </Field>
       </div>
       <Field label={suggesting ? "Why it's worth it (optional)" : "Notes (optional)"} error={errors.notes}>

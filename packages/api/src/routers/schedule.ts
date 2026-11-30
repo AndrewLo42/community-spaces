@@ -2,7 +2,9 @@ import {
   acceptProposalsInput,
   addScheduleItemInput,
   canManageEvent,
+  costSummary,
   formatDuration,
+  formatMoney,
   formatWeeklyHours,
   hoursWarning,
   planningDays,
@@ -26,6 +28,7 @@ import {
 import { and, asc, count, desc, eq, inArray, ne, scheduleItems, scheduleVotes, sql, users, type Db, type events } from "@cs/db";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { audienceIds } from "../lib/announcements";
 import { isComing, loadEventAccess } from "../lib/event-access";
 import { notify } from "../lib/notify";
 import { protectedProcedure, publicProcedure, router } from "../trpc";
@@ -114,6 +117,25 @@ async function countItems(db: Db, eventId: string) {
   }
 }
 
+/**
+ * Tells everyone coming that the schedule changed: one unread notice per
+ * event, however many edits. People who just heard their own suggestion was
+ * added (`alreadyTold`) don't get a second notice for it. In the app only; reminders and the event page
+ * carry the details. Nothing once the event is over or called off.
+ */
+async function tellScheduleChanged(db: Db, event: EventRow, actorId: string, alreadyTold: (string | null)[] = []) {
+  if (event.cancelledAt || eventEnd(event) <= new Date()) return;
+  const attendees = (await audienceIds(db, { eventId: event.id }, actorId)).filter((id) => !alreadyTold.includes(id));
+  await notify(db, attendees, {
+    type: "schedule_changed",
+    groupKey: `schedule_changed:${event.id}`,
+    groupId: event.groupId,
+    eventId: event.id,
+    actorId,
+    data: { title: event.title },
+  });
+}
+
 export const scheduleRouter = router({
   /**
    * An event's schedule by day, plus open suggestions, most backed first.
@@ -169,6 +191,10 @@ export const scheduleRouter = router({
         hoursLabel: r.hours ? formatWeeklyHours(r.hours) : null,
         /** When a set time falls outside the place's hours. */
         hoursWarning: r.hours && wall ? hoursWarning(r.hours, wall.date, wall.start, wall.end) : null,
+        costCents: r.costCents,
+        currency: r.currency,
+        /** "$40 per person", or "Free". */
+        costLabel: r.costCents === null ? null : r.costCents === 0 ? "Free" : `${formatMoney(r.costCents, r.currency)} per person`,
         location: hidePlaces ? "" : r.location,
         link: hidePlaces ? "" : r.link,
         notes: r.notes,
@@ -195,6 +221,8 @@ export const scheduleRouter = router({
       canEdit,
       canSuggest,
       placesHidden: hidePlaces && rows.some((r) => r.item.location || r.item.link),
+      /** What the scheduled items with a cost add up to, per person. */
+      cost: costSummary(rows.filter((r) => r.item.status === "scheduled").map((r) => r.item)),
     };
   }),
 
@@ -209,6 +237,8 @@ export const scheduleRouter = router({
         eventId,
         title: fields.title,
         hours: fields.hours,
+        costCents: fields.costCents,
+        currency: fields.currency,
         location: fields.location,
         link: fields.link,
         notes: fields.notes,
@@ -216,6 +246,7 @@ export const scheduleRouter = router({
         createdById: ctx.user.id,
       })
       .returning({ id: scheduleItems.id });
+    await tellScheduleChanged(ctx.db, event, ctx.user.id);
     return item!;
   }),
 
@@ -227,8 +258,18 @@ export const scheduleRouter = router({
     if (item.status !== "scheduled") throw new TRPCError({ code: "BAD_REQUEST", message: "Add it to the schedule first" });
     await ctx.db
       .update(scheduleItems)
-      .set({ title: fields.title, hours: fields.hours, location: fields.location, link: fields.link, notes: fields.notes, ...itemTimes(event, fields) })
+      .set({
+        title: fields.title,
+        hours: fields.hours,
+        costCents: fields.costCents,
+        currency: fields.currency,
+        location: fields.location,
+        link: fields.link,
+        notes: fields.notes,
+        ...itemTimes(event, fields),
+      })
       .where(eq(scheduleItems.id, itemId));
+    await tellScheduleChanged(ctx.db, event, ctx.user.id);
     return { id: itemId };
   }),
 
@@ -236,9 +277,14 @@ export const scheduleRouter = router({
   remove: protectedProcedure.input(z.object({ itemId: z.string() })).mutation(async ({ ctx, input }) => {
     const item = await loadItem(ctx.db, input.itemId);
     const ownSuggestion = item.status === "suggested" && item.createdById === ctx.user.id;
-    if (ownSuggestion) await scheduleAccess(ctx.db, item.eventId, ctx.user.id);
-    else await loadForEditing(ctx.db, item.eventId, ctx.user.id);
-    await ctx.db.delete(scheduleItems).where(eq(scheduleItems.id, item.id));
+    if (ownSuggestion) {
+      await scheduleAccess(ctx.db, item.eventId, ctx.user.id);
+      await ctx.db.delete(scheduleItems).where(eq(scheduleItems.id, item.id));
+    } else {
+      const event = await loadForEditing(ctx.db, item.eventId, ctx.user.id);
+      await ctx.db.delete(scheduleItems).where(eq(scheduleItems.id, item.id));
+      if (item.status === "scheduled") await tellScheduleChanged(ctx.db, event, ctx.user.id);
+    }
     return { id: item.id };
   }),
 
@@ -270,6 +316,8 @@ export const scheduleRouter = router({
         durationMinutes: times.startsAt ? null : input.durationMinutes,
         timeOfDay: times.startsAt ? "any" : input.timeOfDay,
         hours: input.hours,
+        costCents: input.costCents,
+        currency: input.currency,
         ...times,
         location: input.location,
         link: input.link,
@@ -318,6 +366,8 @@ export const scheduleRouter = router({
         status: "scheduled",
         title: fields.title,
         hours: fields.hours,
+        costCents: fields.costCents,
+        currency: fields.currency,
         untilDay: null,
         location: fields.location,
         link: fields.link,
@@ -336,6 +386,7 @@ export const scheduleRouter = router({
         data: { title: event.title, item: fields.title },
       });
     }
+    await tellScheduleChanged(ctx.db, event, ctx.user.id, [item.createdById]);
     return { id: itemId };
   }),
 
@@ -431,6 +482,7 @@ export const scheduleRouter = router({
         });
       }
     }
+    if (added.length) await tellScheduleChanged(ctx.db, event, ctx.user.id, added.map((id) => byId.get(id)!.createdById));
     return { added: added.length };
   }),
 });

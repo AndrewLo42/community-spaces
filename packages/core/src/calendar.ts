@@ -1,4 +1,4 @@
-import { eventEnd } from "./events";
+import { eventEnd, formatDayLabel, formatTimeRange, utcToZonedTime } from "./events";
 
 // "Add to calendar": an .ics file (Apple Calendar, Outlook, and most others
 // open it) and a Google Calendar link. Both use UTC instants, which every
@@ -14,6 +14,20 @@ export interface CalendarEvent {
   location: string;
   link: string;
   cancelled: boolean;
+  /** For the schedule's times in the description. */
+  timeZone: string;
+  /** What's on the event's schedule, if anything. */
+  schedule?: CalendarScheduleItem[];
+}
+
+export interface CalendarScheduleItem {
+  id: string;
+  title: string;
+  startsAt: Date;
+  endsAt: Date | null;
+  location: string;
+  link: string;
+  notes: string;
 }
 
 /** 2026-11-14T02:30:00.000Z → 20261114T023000Z */
@@ -23,7 +37,7 @@ function utcStamp(date: Date): string {
 
 /** RFC 5545 text values escape backslashes, commas, semicolons and newlines. */
 function escapeText(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/;/g, "\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  return value.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 }
 
 /** Lines longer than 75 bytes continue on the next line after a space, without splitting a character. */
@@ -52,14 +66,42 @@ function where(event: CalendarEvent) {
   return event.location || event.link;
 }
 
-/** The event's own page first, so people can get back to it and change their RSVP. */
+/**
+ * The schedule as plain text, a day at a time:
+ * "Schedule (PST)\nSat, Dec 12\n10:00 AM – 1:00 PM  Maritime museum · Harbor".
+ */
+export function scheduleText(event: Pick<CalendarEvent, "schedule" | "timeZone" | "startsAt">, limit = 40): string {
+  const items = (event.schedule ?? []).slice().sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+  if (items.length === 0) return "";
+  const zone =
+    new Intl.DateTimeFormat("en-US", { timeZone: event.timeZone, timeZoneName: "short" })
+      .formatToParts(event.startsAt)
+      .find((p) => p.type === "timeZoneName")?.value ?? event.timeZone;
+  const lines = [`Schedule (${zone})`];
+  let day = "";
+  for (const item of items.slice(0, limit)) {
+    const date = utcToZonedTime(item.startsAt, event.timeZone).date;
+    if (date !== day) {
+      day = date;
+      lines.push(formatDayLabel(date));
+    }
+    lines.push(`${formatTimeRange(item.startsAt, item.endsAt, event.timeZone)}  ${[item.title, item.location].filter(Boolean).join(" · ")}`);
+  }
+  if (items.length > limit) lines.push(`…and ${items.length - limit} more on the event page`);
+  return lines.join("\n");
+}
+
+/** The event's own page first, so people can get back to it and change their RSVP; then the schedule. */
 function details(event: CalendarEvent, pageUrl: string) {
-  return [pageUrl, event.link && event.link !== where(event) ? event.link : "", event.description].filter(Boolean).join("\n\n");
+  return [pageUrl, event.link && event.link !== where(event) ? event.link : "", event.description, scheduleText(event)]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /**
- * A one-event calendar file. The UID stays the same for an event, so calendars
- * that support it update their copy instead of adding a second one.
+ * The event as a calendar file, with each schedule item as an entry of its
+ * own. UIDs stay the same, so calendars that support it update their copy
+ * instead of adding a second one.
  */
 export function eventIcs(event: CalendarEvent, options: { pageUrl: string; host: string; now?: Date }): string {
   const lines = [
@@ -79,6 +121,20 @@ export function eventIcs(event: CalendarEvent, options: { pageUrl: string; host:
     `URL:${options.pageUrl}`,
     `STATUS:${event.cancelled ? "CANCELLED" : "CONFIRMED"}`,
     "END:VEVENT",
+    // Each schedule item as its own entry too, so a trip's plans sit at their times in the calendar.
+    ...(event.schedule ?? []).flatMap((item) => [
+      "BEGIN:VEVENT",
+      `UID:${item.id}@${options.host}`,
+      `DTSTAMP:${utcStamp(options.now ?? new Date())}`,
+      `DTSTART:${utcStamp(item.startsAt)}`,
+      `DTEND:${utcStamp(item.endsAt ?? new Date(item.startsAt.getTime() + 3_600_000))}`,
+      `SUMMARY:${escapeText(`${item.title} · ${event.title}`)}`,
+      `DESCRIPTION:${escapeText([options.pageUrl, item.link, item.notes].filter(Boolean).join("\n\n"))}`,
+      ...(item.location || item.link ? [`LOCATION:${escapeText(item.location || item.link)}`] : []),
+      `URL:${options.pageUrl}`,
+      `STATUS:${event.cancelled ? "CANCELLED" : "CONFIRMED"}`,
+      "END:VEVENT",
+    ]),
     "END:VCALENDAR",
   ];
   // The format requires CRLF line endings, including after the last line.

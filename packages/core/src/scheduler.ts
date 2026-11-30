@@ -9,6 +9,36 @@ export const TIMES_OF_DAY = ["any", "morning", "afternoon", "evening"] as const;
 export type TimeOfDay = (typeof TIMES_OF_DAY)[number];
 export const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = { any: "Any time", morning: "Morning", afternoon: "Afternoon", evening: "Evening" };
 
+/** Currencies a cost can be in. */
+export const CURRENCIES = ["USD", "CAD", "MXN", "EUR", "GBP", "AUD", "NZD", "JPY"] as const;
+export type Currency = (typeof CURRENCIES)[number];
+
+/** "$40", "€12.50", "¥3,000" for an amount in hundredths of the currency. */
+export function formatMoney(cents: number, currency: string): string {
+  // Whole amounts drop the cents ("$40"); others show both digits ("€12.50").
+  const whole = cents % 100 === 0;
+  const fmt = new Intl.NumberFormat("en-US", { style: "currency", currency, ...(whole ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}) });
+  return fmt.format(cents / 100);
+}
+
+/** "About $85 per person" or "About $60 + €20 per person" for priced items; null when none are. */
+export function costSummary(items: { costCents: number | null; currency: string }[]): { label: string; priced: number } | null {
+  const totals = new Map<string, { cents: number; count: number }>();
+  let priced = 0;
+  for (const i of items) {
+    if (i.costCents === null) continue;
+    priced++;
+    const t = totals.get(i.currency) ?? { cents: 0, count: 0 };
+    totals.set(i.currency, { cents: t.cents + i.costCents, count: t.count + 1 });
+  }
+  if (priced === 0) return null;
+  // The currency most things are priced in comes first.
+  const parts = [...totals]
+    .sort(([a, x], [b, y]) => y.count - x.count || a.localeCompare(b))
+    .map(([currency, t]) => formatMoney(t.cents, currency));
+  return { label: `About ${parts.join(" + ")} per person`, priced };
+}
+
 /** Lengths offered for "takes about", in minutes. */
 export const DURATION_OPTIONS = [30, 45, 60, 90, 120, 180, 240, 360] as const;
 export const DEFAULT_DURATION = 60;

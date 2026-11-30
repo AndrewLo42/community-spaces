@@ -74,6 +74,8 @@ export function describeNotification(n: NotificationSummary): string {
         : `${actors(n)} suggested ${n.data.item} for ${n.data?.title ?? "your event"}`;
     case "schedule_added":
       return `${n.data?.item ?? "Your suggestion"} is on the schedule for ${n.data?.title ?? "the event"}`;
+    case "schedule_changed":
+      return `${actors(n)} updated the schedule for ${n.data?.title ?? "an event you're going to"}`;
   }
 }
 
@@ -88,6 +90,7 @@ export function notificationHref(n: Pick<NotificationSummary, "type" | "postId" 
     case "event_rsvp":
     case "schedule_suggestion":
     case "schedule_added":
+    case "schedule_changed":
     case "reply":
     case "post_approved":
       return n.postId ? `/p/${n.postId}` : n.eventId ? `/e/${n.eventId}` : "/";

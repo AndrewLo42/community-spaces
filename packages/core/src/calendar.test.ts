@@ -11,6 +11,7 @@ const event: CalendarEvent = {
   location: "Springwater trailhead, SE 45th",
   link: "",
   cancelled: false,
+  timeZone: "America/Los_Angeles",
 };
 const options = { pageUrl: "https://example.com/e/e1", host: "example.com", now: new Date("2026-11-06T12:00:00Z") };
 
@@ -34,7 +35,7 @@ describe("calendar file", () => {
 
   it("escapes text", () => {
     const text = unfold(ics);
-    assert.match(text, /\r\nSUMMARY:Night run\; bring lights\\, please\r\n/);
+    assert.match(text, /\r\nSUMMARY:Night run\\; bring lights\\, please\r\n/);
     assert.match(text, /\r\nLOCATION:Springwater trailhead\\, SE 45th\r\n/);
     assert.match(text, /DESCRIPTION:https:\/\/example\.com\/e\/e1\\n\\nMeet at the gate\.\\nWe go at 6:30 sharp\./);
   });
@@ -70,5 +71,35 @@ describe("download name", () => {
     assert.equal(icsFilename("Night run on the Springwater trail!"), "night-run-on-the-springwater-trail.ics");
     assert.equal(icsFilename("Café crawl"), "cafe-crawl.ics");
     assert.equal(icsFilename("☕☕"), "event.ics");
+  });
+});
+
+describe("calendar file with a schedule", () => {
+  const trip: CalendarEvent = {
+    ...event,
+    id: "trip",
+    title: "Coast trip",
+    description: "",
+    schedule: [
+      { id: "s2", title: "Kayaking", startsAt: new Date("2026-11-15T21:00:00Z"), endsAt: new Date("2026-11-15T23:00:00Z"), location: "Harbor", link: "", notes: "" },
+      { id: "s1", title: "Breakfast", startsAt: new Date("2026-11-15T16:00:00Z"), endsAt: null, location: "", link: "", notes: "Bring cash" },
+    ],
+  };
+  const ics = eventIcs(trip, options);
+  const text = unfold(ics);
+
+  it("lists the schedule by day in the description", () => {
+    assert.match(text, /Schedule \(PST\)\\nSun\\, Nov 15\\n8:00 AM  Breakfast\\n1:00 – 3:00 PM  Kayaking · Harbor/);
+  });
+
+  it("adds each item as its own entry", () => {
+    assert.equal(ics.match(/BEGIN:VEVENT/g)?.length, 3);
+    assert.match(text, /\r\nUID:s1@example\.com\r\nDTSTAMP:\d+T\d+Z\r\nDTSTART:20261115T160000Z\r\nDTEND:20261115T170000Z\r\nSUMMARY:Breakfast · Coast trip\r\n/);
+    assert.match(text, /\r\nLOCATION:Harbor\r\n/);
+  });
+
+  it("puts the schedule in Google's details too", () => {
+    const url = new URL(googleCalendarUrl(trip, options.pageUrl));
+    assert.match(url.searchParams.get("details") ?? "", /Schedule \(PST\)\nSun, Nov 15\n8:00 AM  Breakfast/);
   });
 });

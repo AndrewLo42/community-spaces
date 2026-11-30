@@ -155,6 +155,13 @@
       "when": 1796076773373,
       "tag": "0021_schedule_flexible",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796077457862,
+      "tag": "0022_schedule_costs",
+      "breakpoints": true
     }
   ]
 }

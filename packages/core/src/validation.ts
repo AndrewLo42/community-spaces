@@ -29,7 +29,7 @@ import {
 } from "./constants";
 import { isValidTimeZone, MAX_EVENT_CAPACITY, MAX_EVENT_DAYS, zonedTimeToUtc } from "./events";
 import { MAX_INTERVALS_PER_DAY, WEEKDAYS, type Weekday, type WeeklyHours } from "./hours";
-import { TIMES_OF_DAY } from "./scheduler";
+import { CURRENCIES, TIMES_OF_DAY } from "./scheduler";
 import { DEFAULT_RADIUS_MILES, RADIUS_OPTIONS_MILES, type RadiusMiles } from "./places";
 import { cleanTags, MAX_GROUP_TAGS, MAX_TAG_LENGTH, normalizeTag } from "./tags";
 
@@ -308,6 +308,9 @@ export const weeklyHoursSchema = z
 /** One thing on an event's schedule, as the form sends it: a day and times in the event's zone. */
 const scheduleItemFields = {
   hours: weeklyHoursSchema,
+  /** What it costs each person, in cents; null when free or unknown. */
+  costCents: z.number().int().min(0).max(10_000_000).nullable().default(null),
+  currency: z.enum(CURRENCIES).default("USD"),
   title: z.string().trim().min(1, "Give it a name").max(120),
   date: dateSchema,
   startTime: timeSchema,

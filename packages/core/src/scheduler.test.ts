@@ -125,3 +125,26 @@ describe("scheduler", () => {
     assert.equal(unplaced[0]!.id, "closed");
   });
 });
+
+describe("costs", () => {
+  it("formats money per currency", async () => {
+    const { formatMoney } = await import("./scheduler");
+    assert.equal(formatMoney(4000, "USD"), "$40");
+    assert.equal(formatMoney(1250, "EUR"), "€12.50");
+    assert.equal(formatMoney(300000, "JPY"), "¥3,000");
+  });
+
+  it("totals priced items per person, by currency", async () => {
+    const { costSummary } = await import("./scheduler");
+    assert.equal(costSummary([{ costCents: null, currency: "USD" }]), null);
+    assert.deepEqual(
+      costSummary([
+        { costCents: 4000, currency: "USD" },
+        { costCents: 4500, currency: "USD" },
+        { costCents: 2000, currency: "EUR" },
+        { costCents: null, currency: "USD" },
+      ]),
+      { label: "About $85 + €20 per person", priced: 3 },
+    );
+  });
+});

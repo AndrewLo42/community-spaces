@@ -413,6 +413,9 @@ export const scheduleItems = pgTable(
     timeOfDay: text("time_of_day").$type<TimeOfDay>().notNull().default("any"),
     /** Weekly opening hours of the place, in the event's time zone, if known. */
     hours: jsonb("hours").$type<WeeklyHours>(),
+    /** What it costs each person, in hundredths of the currency; null when free or unknown. */
+    costCents: integer("cost_cents"),
+    currency: text("currency").notNull().default("USD"),
     location: text("location").notNull().default(""),
     link: text("link").notNull().default(""),
     notes: text("notes").notNull().default(""),
