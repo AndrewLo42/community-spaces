@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { eventDateBadge, eventDays, eventEnd, formatEventWhen, formatTimeRange, utcToZonedTime, zonedTimeToUtc } from "./events";
+import { eventDateBadge, eventDays, eventEnd, formatEventWhen, formatTimeRange, scheduleWindow, utcToZonedTime, withinScheduleWindow, zonedTimeToUtc } from "./events";
 import { eventFieldsInput } from "./validation";
 
 const LA = "America/Los_Angeles";
@@ -83,5 +83,28 @@ describe("multi-day events", () => {
     const end = zonedTimeToUtc("2026-12-04", "11:00", LA)!;
     assert.equal(formatTimeRange(start, end, LA), "9:30 – 11:00 AM");
     assert.equal(formatTimeRange(start, null, LA), "9:30 AM");
+  });
+});
+
+describe("schedule window", () => {
+  const at = (date: string, time: string) => zonedTimeToUtc(date, time, LA)!;
+  const trip = { startsAt: at("2026-12-04", "16:00"), endsAt: at("2026-12-06", "14:00"), timeZone: LA };
+  const evening = { startsAt: at("2026-12-04", "19:00"), endsAt: null, timeZone: LA };
+
+  it("runs from start to end, or to midnight without an end", () => {
+    assert.equal(scheduleWindow(trip).end.getTime(), trip.endsAt.getTime());
+    assert.equal(scheduleWindow(evening).end.getTime(), at("2026-12-05", "00:00").getTime());
+    assert.deepEqual(eventDays(evening), ["2026-12-04"]);
+    assert.deepEqual(eventDays({ ...evening, startsAt: at("2026-12-04", "23:00") }), ["2026-12-04"]);
+  });
+
+  it("keeps items inside it", () => {
+    assert.ok(withinScheduleWindow(trip, at("2026-12-04", "16:00"), at("2026-12-04", "18:00")));
+    assert.ok(!withinScheduleWindow(trip, at("2026-12-04", "15:00"), null), "before it starts");
+    assert.ok(withinScheduleWindow(trip, at("2026-12-06", "13:00"), at("2026-12-06", "14:00")));
+    assert.ok(!withinScheduleWindow(trip, at("2026-12-06", "13:00"), at("2026-12-06", "15:00")), "runs past the end");
+    assert.ok(!withinScheduleWindow(trip, at("2026-12-06", "14:00"), null), "starts at the end");
+    assert.ok(withinScheduleWindow(evening, at("2026-12-04", "22:00"), at("2026-12-05", "00:00")), "until midnight");
+    assert.ok(!withinScheduleWindow(evening, at("2026-12-04", "23:00"), at("2026-12-05", "01:00")), "past midnight");
   });
 });

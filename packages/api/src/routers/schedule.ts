@@ -14,6 +14,10 @@ import {
   type Candidate,
   eventDays,
   eventEnd,
+  addDays,
+  formatEventWhen,
+  scheduleWindow,
+  withinScheduleWindow,
   formatDayLabel,
   formatTimeRange,
   MAX_OPEN_SUGGESTIONS,
@@ -45,7 +49,22 @@ function toInstants(event: EventRow, date: string, startTime: string, endTime: s
   if (!startsAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Pick a time" });
   let endsAt = endTime ? zonedTimeToUtc(date, endTime, event.timeZone) : null;
   if (endsAt && endsAt <= startsAt) endsAt = new Date(endsAt.getTime() + 24 * 3_600_000);
+  if (!withinScheduleWindow(event, startsAt, endsAt)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: `Pick a time while the event is on: ${windowLabel(event)}` });
+  }
   return { startsAt, endsAt };
+}
+
+/** "Fri, Dec 11, 4:00 PM – Sun, Dec 13, 2:00 PM PST": when schedule times can be, midnight standing in for a missing end. */
+function windowLabel(event: EventRow) {
+  const { start, end } = scheduleWindow(event);
+  const startDay = utcToZonedTime(start, event.timeZone).date;
+  const endAt = utcToZonedTime(end, event.timeZone);
+  // Running to midnight reads better as "7:00 PM – midnight" than as 12:00 AM the next day.
+  if (endAt.time === "00:00" && endAt.date === addDays(startDay, 1)) {
+    return formatEventWhen({ startsAt: start, endsAt: null, timeZone: event.timeZone }).replace(/ (\S+)$/, " – midnight $1");
+  }
+  return formatEventWhen({ startsAt: start, endsAt: end, timeZone: event.timeZone });
 }
 const itemTimes = (event: EventRow, f: ScheduleItemFields) => toInstants(event, f.date, f.startTime, f.endTime);
 
@@ -208,10 +227,13 @@ export const scheduleRouter = router({
 
     const scheduled = rows.filter((r) => r.item.status === "scheduled").map(view);
     const days = eventDays(event);
+    const inside = scheduled.filter((i) => i.startsAt && withinScheduleWindow(event, i.startsAt, i.endsAt));
     return {
-      days: days.map((date) => ({ date, label: formatDayLabel(date), items: scheduled.filter((i) => i.date === date) })),
-      /** Items left outside after the event's dates moved, so they can be fixed or removed. */
-      outside: scheduled.filter((i) => !days.includes(i.date)),
+      days: days.map((date) => ({ date, label: formatDayLabel(date), items: inside.filter((i) => i.date === date) })),
+      /** Items left outside after the event's times moved, so they can be fixed or removed. */
+      outside: scheduled.filter((i) => !inside.includes(i)),
+      /** When schedule times can be, for the forms. */
+      windowLabel: windowLabel(event),
       suggestions: rows
         .filter((r) => r.item.status === "suggested")
         .map(view)
@@ -415,7 +437,7 @@ export const scheduleRouter = router({
       .where(and(eq(scheduleItems.eventId, event.id), ne(scheduleItems.status, "declined")));
     const dates = eventDays(event);
     const first = utcToZonedTime(event.startsAt, event.timeZone);
-    const last = utcToZonedTime(eventEnd(event), event.timeZone);
+    const last = utcToZonedTime(scheduleWindow(event).end, event.timeZone);
     const days = planningDays(dates, toMinutes(first.time), last.date === dates[dates.length - 1] ? toMinutes(last.time) : 1440);
 
     const busy: BusySlot[] = rows

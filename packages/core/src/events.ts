@@ -80,12 +80,33 @@ export function addDays(date: string, n: number): string {
 }
 
 /**
- * Every day an event touches, in its own zone, first to last: one day for an
- * evening out, several for a trip. An end at midnight doesn't add the next day.
+ * When things on an event's schedule can happen: from its start to its end.
+ * An event without an end time is taken to run until midnight that day.
+ */
+export function scheduleWindow(event: { startsAt: Date; endsAt: Date | null; timeZone: string }): { start: Date; end: Date } {
+  if (event.endsAt) return { start: event.startsAt, end: event.endsAt };
+  const day = utcToZonedTime(event.startsAt, event.timeZone).date;
+  return { start: event.startsAt, end: zonedTimeToUtc(addDays(day, 1), "00:00", event.timeZone)! };
+}
+
+/** Whether a schedule time sits inside the event: starts at or after its start, and is over by its end. */
+export function withinScheduleWindow(
+  event: { startsAt: Date; endsAt: Date | null; timeZone: string },
+  startsAt: Date,
+  endsAt: Date | null,
+): boolean {
+  const { start, end } = scheduleWindow(event);
+  return startsAt >= start && startsAt < end && (endsAt ?? startsAt) <= end;
+}
+
+/**
+ * Every day an event's schedule can use, in its own zone, first to last: one
+ * day for an evening out, several for a trip. An end at midnight doesn't add
+ * the next day.
  */
 export function eventDays(event: { startsAt: Date; endsAt: Date | null; timeZone: string }): string[] {
   const first = utcToZonedTime(event.startsAt, event.timeZone).date;
-  const end = eventEnd(event);
+  const end = scheduleWindow(event).end;
   const last = utcToZonedTime(new Date(end.getTime() - 1), event.timeZone).date;
   const days = [first];
   while (days[days.length - 1]! < last && days.length < MAX_EVENT_DAYS + 1) days.push(addDays(days[days.length - 1]!, 1));

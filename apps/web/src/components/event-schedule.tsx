@@ -77,7 +77,7 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
   const formFor = (item: Item) =>
     editingId === item.id && form ? (
       <li key={item.id} className="p-2">
-        <ItemForm eventId={eventId} days={days} mode={form} onDone={close} />
+        <ItemForm eventId={eventId} days={days} windowLabel={schedule.windowLabel} mode={form} onDone={close} />
       </li>
     ) : null;
   const row = (item: Item) => formFor(item) ?? <ItemRow key={item.id} item={item} canEdit={canEdit} onEdit={() => setForm({ kind: "edit", item })} />;
@@ -131,14 +131,14 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
 
       {outside.length ? (
         <div className="space-y-1.5">
-          <h3 className="text-sm font-semibold text-danger">Outside the event's dates</h3>
-          <p className="text-xs text-muted">The event moved. Move these to one of its days, or remove them.</p>
+          <h3 className="text-sm font-semibold text-danger">Outside the event's times</h3>
+          <p className="text-xs text-muted">The event's times changed, so these no longer fit. Move them inside {schedule.windowLabel}, or remove them.</p>
           <ul className="divide-y divide-line rounded-lg border border-danger/40 bg-surface">{outside.map(row)}</ul>
         </div>
       ) : null}
 
       {form?.kind === "add" || form?.kind === "suggest" ? (
-        <ItemForm eventId={eventId} days={days} mode={form} onDone={close} />
+        <ItemForm eventId={eventId} days={days} windowLabel={schedule.windowLabel} mode={form} onDone={close} />
       ) : canEdit ? (
         <Button variant="secondary" onClick={() => setForm({ kind: "add" })}>
           Add to schedule
@@ -243,15 +243,15 @@ function ItemRow({ item, canEdit, onEdit }: { item: Item; canEdit: boolean; onEd
   const remove = useMutation(trpc.schedule.remove.mutationOptions({ onSuccess: () => router.refresh() }));
 
   return (
-    <li className="grid gap-x-4 gap-y-1 px-4 py-3 text-sm sm:grid-cols-[9rem_minmax(0,1fr)_auto]">
+    <li className="grid gap-x-4 gap-y-1 px-4 py-2 text-sm sm:grid-cols-[9rem_minmax(0,1fr)_auto] sm:items-center">
       <span className="tabular-nums text-muted">{item.timeLabel}</span>
-      <div className="min-w-0 space-y-0.5">
+      <div className="min-w-0 space-y-0.5 py-1">
         <p className="font-medium">{item.title}</p>
         <ItemDetails item={item} />
         {remove.error ? <p className="text-danger">{errorMessage(remove.error)}</p> : null}
       </div>
       {canEdit ? (
-        <div className="flex items-start gap-1">
+        <div className="flex items-center gap-1">
           <Button variant="ghost" onClick={onEdit}>
             Edit
           </Button>
@@ -353,7 +353,20 @@ const FORM_TEXT = {
   suggest: { submit: "Suggest it", pending: "Sending…" },
 } as const;
 
-function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: ScheduleView["days"]; mode: FormMode; onDone: () => void }) {
+function ItemForm({
+  eventId,
+  days,
+  windowLabel,
+  mode,
+  onDone,
+}: {
+  eventId: string;
+  days: ScheduleView["days"];
+  /** When the event is on; times have to fall inside it. */
+  windowLabel: string;
+  mode: FormMode;
+  onDone: () => void;
+}) {
   const trpc = useTRPC();
   const router = useRouter();
   const opts = {
@@ -488,6 +501,7 @@ function ItemForm({ eventId, days, mode, onDone }: { eventId: string; days: Sche
           <Input type="time" value={values.endTime} onChange={set("endTime")} />
         </Field>
       </div>
+      {!flexible ? <p className="-mt-2 text-xs text-muted">Times have to fall while the event is on: {windowLabel}.</p> : null}
       {closedWarning ? <p className="-mt-2 text-xs font-medium text-danger">Heads up: {closedWarning}.</p> : null}
 
       {flexible ? (
