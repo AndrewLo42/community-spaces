@@ -33,7 +33,8 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
           startTime: start.time,
           // A multi-day event that ends at the end of its last day shows that as blank.
           endTime: end && !(multiDay && end.time === "23:59") ? end.time : "",
-          endDate: multiDay ? end.date : "",
+          // One-day events (overnight ones too) show their start day; longer ones their last day.
+          endDate: multiDay ? end.date : start.date,
           location: event.location,
           link: event.link,
           capacity: event.capacity === null ? "" : String(event.capacity),

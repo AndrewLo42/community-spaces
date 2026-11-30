@@ -52,7 +52,6 @@ export function EventForm(
   const trpc = useTRPC();
   const router = useRouter();
   const [values, setValues] = useState(props.mode === "edit" ? props.initial : blank);
-  const [multiDay, setMultiDay] = useState(props.mode === "edit" && props.initial.endDate !== "");
   const [timeZone] = useState(() => (props.mode === "edit" ? props.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone));
   const create = useMutation(trpc.event.create.mutationOptions());
   const update = useMutation(trpc.event.update.mutationOptions());
@@ -60,11 +59,18 @@ export function EventForm(
   const errors = fieldErrors(mutation.error);
   const set = (key: keyof EventFormValues) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value }));
   const today = new Date().toLocaleDateString("en-CA");
+  // The end date follows the start date until someone picks a later one.
+  const setDate = (e: { target: { value: string } }) =>
+    setValues((v) => ({ ...v, date: e.target.value, endDate: !v.endDate || v.endDate <= v.date || v.endDate < e.target.value ? e.target.value : v.endDate }));
+  const endDate = values.endDate || values.date;
+  const multiDay = Boolean(values.date && endDate > values.date);
+  const dayCount = multiDay ? Math.round((Date.parse(endDate) - Date.parse(values.date)) / 86_400_000) + 1 : 1;
 
   function submit() {
     const fields = {
       ...values,
-      endDate: multiDay ? values.endDate : "",
+      // Same day as the start: a one-day event (an end time before the start means past midnight).
+      endDate: multiDay ? endDate : "",
       timeZone,
       capacity: values.capacity.trim() ? Number(values.capacity) : null,
     };
@@ -88,36 +94,32 @@ export function EventForm(
         <Input value={values.title} onChange={set("title")} placeholder="Saturday work day, Book swap, Group run…" required maxLength={120} />
       </Field>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Field label={multiDay ? "First day" : "Date"} error={errors.date}>
-          <Input type="date" value={values.date} onChange={set("date")} min={props.mode === "create" ? today : undefined} required />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Starts on" error={errors.date}>
+          <Input type="date" value={values.date} onChange={setDate} min={props.mode === "create" ? today : undefined} required />
         </Field>
-        <Field label="Starts" error={errors.startTime}>
+        <Field label="At" error={errors.startTime}>
           <Input type="time" value={values.startTime} onChange={set("startTime")} required />
         </Field>
-        {multiDay ? (
-          <Field label="Last day" error={errors.endDate}>
-            <Input type="date" value={values.endDate} onChange={set("endDate")} min={values.date || undefined} required />
-          </Field>
-        ) : (
-          <Field
-            label="Ends (optional)"
-            error={errors.endTime}
-            hint={values.endTime && values.endTime <= values.startTime ? "Ends the next day" : undefined}
-          >
-            <Input type="time" value={values.endTime} onChange={set("endTime")} />
-          </Field>
-        )}
-        {multiDay ? (
-          <Field label="Ends on the last day (optional)" hint="Blank means the end of the day." error={errors.endTime}>
-            <Input type="time" value={values.endTime} onChange={set("endTime")} />
-          </Field>
-        ) : null}
+        <Field label="Ends on" hint={multiDay ? `Runs over ${dayCount} days` : "Pick a later day for a trip or retreat."} error={errors.endDate}>
+          <Input type="date" value={endDate} onChange={set("endDate")} min={values.date || undefined} />
+        </Field>
+        <Field
+          label="At (optional)"
+          error={errors.endTime}
+          hint={
+            multiDay
+              ? values.endTime
+                ? undefined
+                : "Blank means the end of that day."
+              : values.endTime && values.endTime <= values.startTime
+                ? "Ends the next day"
+                : undefined
+          }
+        >
+          <Input type="time" value={values.endTime} onChange={set("endTime")} />
+        </Field>
       </div>
-      <label className="-mt-2 flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={multiDay} onChange={(e) => setMultiDay(e.target.checked)} />
-        Runs over more than one day, like a trip or a retreat
-      </label>
       <p className="-mt-3 text-xs text-muted">
         Times are {zoneAbbreviation(timeZone, values.date)} ({timeZone.replace(/_/g, " ")}). Everyone sees them in this time zone.
       </p>
