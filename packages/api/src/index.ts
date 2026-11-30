@@ -9,6 +9,7 @@ import { placeRouter } from "./routers/place";
 import { pollRouter } from "./routers/poll";
 import { postRouter } from "./routers/post";
 import { reportRouter } from "./routers/report";
+import { scheduleRouter } from "./routers/schedule";
 import { tagRouter } from "./routers/tag";
 import { uploadRouter } from "./routers/upload";
 import { userRouter } from "./routers/user";
@@ -21,6 +22,7 @@ export const appRouter = router({
   comment: commentRouter,
   announcement: announcementRouter,
   event: eventRouter,
+  schedule: scheduleRouter,
   poll: pollRouter,
   report: reportRouter,
   invite: inviteRouter,
@@ -40,3 +42,6 @@ export type { PostView } from "./lib/posts";
 export type { UpcomingEvent } from "./lib/upcoming";
 export type { EventView } from "./routers/event";
 export type { PollView } from "./routers/poll";
+
+/** An event's schedule by day, as the event page shows it. */
+export type ScheduleView = import("@trpc/server").inferRouterOutputs<AppRouter>["schedule"]["list"];

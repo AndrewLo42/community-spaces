@@ -383,6 +383,30 @@ export const events = pgTable(
 );
 
 /**
+ * What happens when, inside an event: the day-by-day plan for a trip, or the
+ * running order of an evening. One RSVP covers the whole event; the schedule
+ * is detail, in the event's time zone.
+ */
+export const scheduleItems = pgTable(
+  "schedule_items",
+  {
+    id: id(),
+    eventId: text("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    location: text("location").notNull().default(""),
+    link: text("link").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [index("schedule_items_event_idx").on(t.eventId, t.startsAt)],
+);
+
+/**
  * A change email waiting to go out. Edits close together share one row, which
  * keeps the time and place from before the first of them, so attendees get one
  * email about the net change (or none, if it was put back).

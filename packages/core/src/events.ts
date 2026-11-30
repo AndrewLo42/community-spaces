@@ -7,6 +7,12 @@ export const DEFAULT_EVENT_LENGTH_MS = 3 * 3_600_000;
 
 export const MAX_EVENT_CAPACITY = 10_000;
 
+/** The longest an event can run: long enough for a trip or a festival, short enough to schedule. */
+export const MAX_EVENT_DAYS = 30;
+
+/** Items in one event's schedule. */
+export const MAX_SCHEDULE_ITEMS = 100;
+
 export function isValidTimeZone(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat("en", { timeZone });
@@ -61,6 +67,40 @@ export function utcToZonedTime(instant: Date, timeZone: string): { date: string;
   const local = new Date(instant.getTime() + zoneOffset(instant.getTime(), timeZone));
   const iso = local.toISOString();
   return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+}
+
+/** "2026-11-07" plus n days. */
+export function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Every day an event touches, in its own zone, first to last: one day for an
+ * evening out, several for a trip. An end at midnight doesn't add the next day.
+ */
+export function eventDays(event: { startsAt: Date; endsAt: Date | null; timeZone: string }): string[] {
+  const first = utcToZonedTime(event.startsAt, event.timeZone).date;
+  const end = eventEnd(event);
+  const last = utcToZonedTime(new Date(end.getTime() - 1), event.timeZone).date;
+  const days = [first];
+  while (days[days.length - 1]! < last && days.length < MAX_EVENT_DAYS + 1) days.push(addDays(days[days.length - 1]!, 1));
+  return days;
+}
+
+/** "Sat, Dec 6" for a "2026-12-06" day, the same wherever it's shown. */
+export function formatDayLabel(date: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(
+    new Date(`${date}T12:00:00Z`),
+  );
+}
+
+/** "9:30 AM" or "9:30 – 11:00 AM" in the event's zone, for a schedule row. */
+export function formatTimeRange(startsAt: Date, endsAt: Date | null, timeZone: string): string {
+  const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" });
+  const text = endsAt ? time.formatRange(startsAt, endsAt) : time.format(startsAt);
+  return text.replace(/[\u2009\u202f]/g, " ");
 }
 
 /**

@@ -19,6 +19,7 @@ import { and, asc, desc, eq, eventRsvps, events, inArray, memberships, sql, user
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { loadGroupAccess, requireGroupAction } from "../lib/access";
+import { loadEventAccess } from "../lib/event-access";
 import {
   changeEmail,
   changeEmailDelayMs,
@@ -79,38 +80,6 @@ async function viewerRsvps(db: Db, eventIds: string[], userId: string | null) {
     .from(eventRsvps)
     .where(and(eq(eventRsvps.userId, userId), inArray(eventRsvps.eventId, eventIds)));
   return new Map(rows.map((r) => [r.eventId, r.status]));
-}
-
-/**
- * Loads an event with its group's access context, or throws NOT_FOUND.
- *
- * Members (and anyone, for public groups) read it as usual. Someone outside a
- * private or secret group sees it as a guest if they hold the event's share
- * code or already said they're going or maybe. Banned members never do.
- * `canGuestRsvp` is whether someone who isn't a member may RSVP: guests, and
- * anyone at a public group's event.
- */
-async function loadEventAccess(db: Db, eventId: string, userId: string | null, shareCode?: string) {
-  const [event] = await db.select().from(events).where(eq(events.id, eventId));
-  const access = event ? await loadGroupAccess(db, { id: event.groupId }, userId) : null;
-  if (!event || !access) throw new TRPCError({ code: "NOT_FOUND" });
-  const status = access.membership?.status;
-  const outsider = status !== "active" && status !== "banned";
-  if (can(access.permissionContext, "group:read")) {
-    return { event, ...access, guest: false, canGuestRsvp: outsider && access.group.visibility === "public" };
-  }
-  if (status === "banned") throw new TRPCError({ code: "NOT_FOUND" });
-  const shared = shareCode !== undefined && event.shareCode !== null && shareCode === event.shareCode;
-  if (!shared && !(userId && (await isComing(db, event.id, userId)))) throw new TRPCError({ code: "NOT_FOUND" });
-  return { event, ...access, guest: true, canGuestRsvp: true };
-}
-
-async function isComing(db: Db, eventId: string, userId: string) {
-  const [row] = await db
-    .select({ status: eventRsvps.status })
-    .from(eventRsvps)
-    .where(and(eq(eventRsvps.eventId, eventId), eq(eventRsvps.userId, userId), inArray(eventRsvps.status, ["going", "maybe"])));
-  return row !== undefined;
 }
 
 /** Who may turn link sharing on: whoever manages the event, in groups that aren't already public. */

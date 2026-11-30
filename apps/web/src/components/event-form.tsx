@@ -14,12 +14,24 @@ export interface EventFormValues {
   date: string;
   startTime: string;
   endTime: string;
+  /** The last day of an event over several days; blank for one day. */
+  endDate: string;
   location: string;
   link: string;
   capacity: string;
 }
 
-const blank: EventFormValues = { title: "", description: "", date: "", startTime: "", endTime: "", location: "", link: "", capacity: "" };
+const blank: EventFormValues = {
+  title: "",
+  description: "",
+  date: "",
+  startTime: "",
+  endTime: "",
+  endDate: "",
+  location: "",
+  link: "",
+  capacity: "",
+};
 
 /** "PST" for a zone on the chosen day (noon, so a DST switch that morning doesn't matter), or today. */
 function zoneAbbreviation(timeZone: string, date: string) {
@@ -40,6 +52,7 @@ export function EventForm(
   const trpc = useTRPC();
   const router = useRouter();
   const [values, setValues] = useState(props.mode === "edit" ? props.initial : blank);
+  const [multiDay, setMultiDay] = useState(props.mode === "edit" && props.initial.endDate !== "");
   const [timeZone] = useState(() => (props.mode === "edit" ? props.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone));
   const create = useMutation(trpc.event.create.mutationOptions());
   const update = useMutation(trpc.event.update.mutationOptions());
@@ -51,6 +64,7 @@ export function EventForm(
   function submit() {
     const fields = {
       ...values,
+      endDate: multiDay ? values.endDate : "",
       timeZone,
       capacity: values.capacity.trim() ? Number(values.capacity) : null,
     };
@@ -75,16 +89,35 @@ export function EventForm(
       </Field>
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Date" error={errors.date}>
+        <Field label={multiDay ? "First day" : "Date"} error={errors.date}>
           <Input type="date" value={values.date} onChange={set("date")} min={props.mode === "create" ? today : undefined} required />
         </Field>
         <Field label="Starts" error={errors.startTime}>
           <Input type="time" value={values.startTime} onChange={set("startTime")} required />
         </Field>
-        <Field label="Ends (optional)" error={errors.endTime} hint={values.endTime && values.endTime <= values.startTime ? "Ends the next day" : undefined}>
-          <Input type="time" value={values.endTime} onChange={set("endTime")} />
-        </Field>
+        {multiDay ? (
+          <Field label="Last day" error={errors.endDate}>
+            <Input type="date" value={values.endDate} onChange={set("endDate")} min={values.date || undefined} required />
+          </Field>
+        ) : (
+          <Field
+            label="Ends (optional)"
+            error={errors.endTime}
+            hint={values.endTime && values.endTime <= values.startTime ? "Ends the next day" : undefined}
+          >
+            <Input type="time" value={values.endTime} onChange={set("endTime")} />
+          </Field>
+        )}
+        {multiDay ? (
+          <Field label="Ends on the last day (optional)" hint="Blank means the end of the day." error={errors.endTime}>
+            <Input type="time" value={values.endTime} onChange={set("endTime")} />
+          </Field>
+        ) : null}
       </div>
+      <label className="-mt-2 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={multiDay} onChange={(e) => setMultiDay(e.target.checked)} />
+        Runs over more than one day, like a trip or a retreat
+      </label>
       <p className="-mt-3 text-xs text-muted">
         Times are {zoneAbbreviation(timeZone, values.date)} ({timeZone.replace(/_/g, " ")}). Everyone sees them in this time zone.
       </p>
