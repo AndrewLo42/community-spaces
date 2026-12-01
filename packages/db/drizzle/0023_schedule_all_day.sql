@@ -1,0 +1,1 @@
+ALTER TABLE "schedule_items" ADD COLUMN "all_day" boolean DEFAULT false NOT NULL;

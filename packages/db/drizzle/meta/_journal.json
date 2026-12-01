@@ -134,6 +134,48 @@
       "when": 1795565064743,
       "tag": "0018_event_change_emails",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796073984521,
+      "tag": "0019_schedule_items",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796076264261,
+      "tag": "0020_schedule_suggestions",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796076773373,
+      "tag": "0021_schedule_flexible",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796077457862,
+      "tag": "0022_schedule_costs",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796082569424,
+      "tag": "0023_schedule_all_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796144893714,
+      "tag": "0024_plan_settings_kinds",
+      "breakpoints": true
     }
   ]
 }

@@ -14,6 +14,9 @@ import {
   REPORT_STATUSES,
   REPORT_TARGETS,
   RSVP_STATUSES,
+  type ItemKind,
+  type TimeOfDay,
+  type WeeklyHours,
 } from "@cs/core";
 import { relations, sql } from "drizzle-orm";
 import {
@@ -335,6 +338,8 @@ export const reports = pgTable(
   ],
 );
 
+/** A suggestion waits for the organizer, who puts it on the schedule or declines it. */
+export const scheduleItemStatus = pgEnum("schedule_item_status", ["suggested", "scheduled", "declined"]);
 export const rsvpStatus = pgEnum("rsvp_status", RSVP_STATUSES);
 
 /**
@@ -372,6 +377,11 @@ export const events = pgTable(
     shareCode: text("share_code").unique(),
     /** Whether that shared page shows the address and online link. */
     shareLocation: boolean("share_location").notNull().default(true),
+    /** Planning settings for its schedule: a full day's hours in minutes, the gap between things, lunch kept free. */
+    planDayStart: integer("plan_day_start").notNull().default(480),
+    planDayEnd: integer("plan_day_end").notNull().default(1320),
+    planBuffer: integer("plan_buffer").notNull().default(15),
+    planProtectLunch: boolean("plan_protect_lunch").notNull().default(false),
     /** When attendees were reminded. Cleared if the event moves, so they hear about the new time. */
     remindedAt: timestamp("reminded_at", { withTimezone: true }),
     ...timestamps,
@@ -380,6 +390,66 @@ export const events = pgTable(
     index("events_group_starts_idx").on(t.groupId, t.startsAt),
     index("events_reminder_due_idx").on(t.startsAt).where(sql`${t.remindedAt} is null and ${t.cancelledAt} is null`),
   ],
+);
+
+/**
+ * What happens when, inside an event: the day-by-day plan for a trip, or the
+ * running order of an evening. One RSVP covers the whole event; the schedule
+ * is detail, in the event's time zone.
+ */
+export const scheduleItems = pgTable(
+  "schedule_items",
+  {
+    id: id(),
+    eventId: text("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    status: scheduleItemStatus("status").notNull().default("scheduled"),
+    /** "activity", "travel" (travel or a booking) or "meal". */
+    kind: text("kind").$type<ItemKind>().notNull().default("activity"),
+    title: text("title").notNull(),
+    /** Set for everything on the schedule; a suggestion may leave it out. */
+    startsAt: timestamp("starts_at", { withTimezone: true }),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    /** Takes the whole day ("Beach day"): starts and ends at its midnights, shown without times. */
+    allDay: boolean("all_day").notNull().default(false),
+    /** The day a suggestion asks for ("2026-12-12"), with or without a time. */
+    day: text("day"),
+    /** For a flexible suggestion: the last day it could happen on, after `day`. */
+    untilDay: text("until_day"),
+    /** How long it takes, for the scheduler; null = an hour. */
+    durationMinutes: integer("duration_minutes"),
+    /** "any", "morning", "afternoon" or "evening". */
+    timeOfDay: text("time_of_day").$type<TimeOfDay>().notNull().default("any"),
+    /** Weekly opening hours of the place, in the event's time zone, if known. */
+    hours: jsonb("hours").$type<WeeklyHours>(),
+    /** What it costs each person, in hundredths of the currency; null when free or unknown. */
+    costCents: integer("cost_cents"),
+    currency: text("currency").notNull().default("USD"),
+    location: text("location").notNull().default(""),
+    link: text("link").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    /** Who added it, or for a suggestion, who suggested it. */
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    voteCount: integer("vote_count").notNull().default(0),
+    ...timestamps,
+  },
+  (t) => [index("schedule_items_event_idx").on(t.eventId, t.startsAt)],
+);
+
+/** One person backing a suggestion; at most one each. */
+export const scheduleVotes = pgTable(
+  "schedule_votes",
+  {
+    itemId: text("item_id")
+      .notNull()
+      .references(() => scheduleItems.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.userId] })],
 );
 
 /**

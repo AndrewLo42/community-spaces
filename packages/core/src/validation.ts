@@ -27,7 +27,9 @@ import {
   UPLOAD_PURPOSES,
   type MemberRole,
 } from "./constants";
-import { isValidTimeZone, MAX_EVENT_CAPACITY, zonedTimeToUtc } from "./events";
+import { isValidTimeZone, MAX_EVENT_CAPACITY, MAX_EVENT_DAYS, zonedTimeToUtc } from "./events";
+import { MAX_INTERVALS_PER_DAY, WEEKDAYS, type Weekday, type WeeklyHours } from "./hours";
+import { BUFFER_OPTIONS, CURRENCIES, ITEM_KINDS, TIMES_OF_DAY } from "./scheduler";
 import { DEFAULT_RADIUS_MILES, RADIUS_OPTIONS_MILES, type RadiusMiles } from "./places";
 import { cleanTags, MAX_GROUP_TAGS, MAX_TAG_LENGTH, normalizeTag } from "./tags";
 
@@ -231,19 +233,23 @@ export const inviteIdInput = groupIdInput.extend({ inviteId: z.string().min(1) }
 // ─── Events ──────────────────────────────────────────────────────────────────
 
 const timeSchema = z.string().regex(/^\d{2}:\d{2}$/, "Pick a time");
+const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date");
 
 /**
  * What the event form sends: a day and wall-clock times in the planner's time
  * zone, turned into instants here. An end time earlier than the start means
- * the event runs past midnight.
+ * the event runs past midnight. With a last day, it runs over several days,
+ * until the end time that day (or the end of it).
  */
 export const eventFieldsInput = z
   .object({
     title: z.string().trim().min(3, "At least 3 characters").max(120),
     description: z.string().trim().max(5000).default(""),
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date"),
+    date: dateSchema,
     startTime: timeSchema,
     endTime: timeSchema.or(z.literal("")).default(""),
+    /** The last day, for an event over several days; blank for one day (or one night). */
+    endDate: dateSchema.or(z.literal("")).default(""),
     timeZone: z.string().refine(isValidTimeZone, "Unknown time zone"),
     /** Free text: "Riverside garden shed", "Powell's, 1005 W Burnside", "Online". */
     location: z.string().trim().max(200).default(""),
@@ -262,14 +268,114 @@ export const eventFieldsInput = z
       ctx.addIssue({ code: "custom", path: ["date"], message: "Pick a date" });
       return z.NEVER;
     }
-    let endsAt = e.endTime ? zonedTimeToUtc(e.date, e.endTime, e.timeZone) : null;
-    if (endsAt && endsAt <= startsAt) endsAt = new Date(endsAt.getTime() + 24 * 3_600_000);
-    const { date: _date, startTime: _startTime, endTime: _endTime, ...rest } = e;
+    let endsAt: Date | null;
+    if (e.endDate && e.endDate !== e.date) {
+      endsAt = zonedTimeToUtc(e.endDate, e.endTime || "23:59", e.timeZone);
+      if (!endsAt || endsAt <= startsAt) {
+        ctx.addIssue({ code: "custom", path: ["endDate"], message: "The last day has to be after it starts" });
+        return z.NEVER;
+      }
+      if (endsAt.getTime() - startsAt.getTime() > MAX_EVENT_DAYS * 24 * 3_600_000) {
+        ctx.addIssue({ code: "custom", path: ["endDate"], message: `Events can run up to ${MAX_EVENT_DAYS} days` });
+        return z.NEVER;
+      }
+    } else {
+      endsAt = e.endTime ? zonedTimeToUtc(e.date, e.endTime, e.timeZone) : null;
+      if (endsAt && endsAt <= startsAt) endsAt = new Date(endsAt.getTime() + 24 * 3_600_000);
+    }
+    const { date: _date, startTime: _startTime, endTime: _endTime, endDate: _endDate, ...rest } = e;
     return { ...rest, startsAt, endsAt };
   });
 
 export const createEventInput = z.object({ groupId: z.string().min(1) }).and(eventFieldsInput);
 export const updateEventInput = z.object({ eventId: z.string().min(1) }).and(eventFieldsInput);
+
+// ─── Event schedules ─────────────────────────────────────────────────────────
+
+/** Weekly opening hours, minutes per weekday; null when unknown. */
+const intervalSchema = z
+  .tuple([z.number().int().min(0).max(1440), z.number().int().min(0).max(1440)])
+  .refine(([open, close]) => open < close, "Closing has to be after opening");
+export const weeklyHoursSchema = z
+  .object(Object.fromEntries(WEEKDAYS.map((d) => [d, z.array(intervalSchema).max(MAX_INTERVALS_PER_DAY)])) as Record<
+    Weekday,
+    z.ZodArray<typeof intervalSchema>
+  >)
+  .transform((h) => h as WeeklyHours)
+  .nullable()
+  .default(null);
+
+/** One thing on an event's schedule, as the form sends it: a day and times in the event's zone. */
+const scheduleItemFields = {
+  /** Activity, travel or booking, or meal: its color and group. */
+  kind: z.enum(ITEM_KINDS).default("activity"),
+  hours: weeklyHoursSchema,
+  /** What it costs each person, in cents; null when free or unknown. */
+  costCents: z.number().int().min(0).max(10_000_000).nullable().default(null),
+  currency: z.enum(CURRENCIES).default("USD"),
+  title: z.string().trim().min(1, "Give it a name").max(120),
+  date: dateSchema,
+  /** A day-long thing ("Beach day", "Check out") has no times. */
+  allDay: z.boolean().default(false),
+  startTime: timeSchema.or(z.literal("")).default(""),
+  endTime: timeSchema.or(z.literal("")).default(""),
+  location: z.string().trim().max(200).default(""),
+  link: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((v) => v === "" || /^https?:\/\/\S+$/i.test(v), "Start the link with https://")
+    .default(""),
+  notes: z.string().trim().max(1000).default(""),
+};
+const itemShape = z.object(scheduleItemFields);
+export type ScheduleItemFields = z.infer<typeof itemShape>;
+function checkItemTime(v: ScheduleItemFields, ctx: z.RefinementCtx) {
+  if (!v.allDay && !v.startTime) ctx.addIssue({ code: "custom", path: ["startTime"], message: "Pick a time, or make it all day" });
+}
+export const addScheduleItemInput = itemShape.extend({ eventId: z.string().min(1) }).superRefine(checkItemTime);
+export const updateScheduleItemInput = itemShape.extend({ itemId: z.string().min(1) }).superRefine(checkItemTime);
+
+/** A suggestion for the schedule: when is optional, a day alone, or a day and time. */
+const suggestionShape = itemShape.extend({
+  date: dateSchema.or(z.literal("")).default(""),
+  startTime: timeSchema.or(z.literal("")).default(""),
+  /** For an idea that could happen on any of several days: the last of them. */
+  untilDate: dateSchema.or(z.literal("")).default(""),
+  durationMinutes: z.number().int().min(15).max(12 * 60).nullable().default(null),
+  timeOfDay: z.enum(TIMES_OF_DAY).default("any"),
+});
+type SuggestionFields = z.infer<typeof suggestionShape>;
+function checkSuggestion(v: SuggestionFields, ctx: z.RefinementCtx) {
+  if (!v.date && v.startTime) ctx.addIssue({ code: "custom", path: ["date"], message: "Pick a day for that time" });
+  if (v.untilDate && (!v.date || v.untilDate < v.date)) ctx.addIssue({ code: "custom", path: ["untilDate"], message: "Pick a day after the first" });
+  if (v.endTime && !v.startTime) ctx.addIssue({ code: "custom", path: ["startTime"], message: "Add a start time too" });
+}
+export const suggestScheduleItemInput = suggestionShape.extend({ eventId: z.string().min(1) }).superRefine(checkSuggestion);
+/** Whoever suggested something can change it while it's still a suggestion. */
+export const editSuggestionInput = suggestionShape.extend({ itemId: z.string().min(1) }).superRefine(checkSuggestion);
+
+/** How the organizer wants the schedule planned: a full day's hours (minutes), the gap between things, and lunch. */
+export const scheduleSettingsInput = z
+  .object({
+    eventId: z.string().min(1),
+    dayStart: z.number().int().min(0).max(1440),
+    dayEnd: z.number().int().min(0).max(1440),
+    buffer: z.union(BUFFER_OPTIONS.map((b) => z.literal(b)) as [z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]),
+    protectLunch: z.boolean(),
+  })
+  .refine((v) => v.dayEnd - v.dayStart >= 60, { path: ["dayEnd"], message: "The day has to end at least an hour after it starts" });
+
+/** The organizer takes proposed times for several suggestions at once. */
+export const acceptProposalsInput = z.object({
+  eventId: z.string().min(1),
+  items: z
+    .array(z.object({ itemId: z.string().min(1), date: dateSchema, startTime: timeSchema, endTime: timeSchema }))
+    .min(1)
+    .max(50),
+});
+
+export type SuggestScheduleItemFields = z.infer<typeof suggestScheduleItemInput>;
 
 export const listEventsInput = z.object({
   groupId: z.string().min(1),

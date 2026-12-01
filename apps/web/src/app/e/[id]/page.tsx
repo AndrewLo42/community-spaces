@@ -1,4 +1,5 @@
 import { formatEventWhen } from "@cs/core";
+import type { ScheduleView } from "@cs/api";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AnnounceButton } from "@/components/announce-button";
@@ -10,11 +11,13 @@ import { EventActions } from "@/components/event-actions";
 import { MarkSeen } from "@/components/mark-seen";
 import { NewPollButton } from "@/components/new-poll-button";
 import { PollList } from "@/components/poll-card";
+import { EventSchedule } from "@/components/event-schedule";
 import { EventSharing } from "@/components/event-sharing";
 import { GuestRsvpForm } from "@/components/guest-rsvp-form";
 import { RsvpButtons } from "@/components/rsvp-buttons";
 import { ShareEventButton } from "@/components/share-event-button";
 import { ButtonLink, Card, cx } from "@/components/ui";
+import { mapHref } from "@/lib/map";
 import { serverApi } from "@/server/api";
 import { getSessionUser } from "@/server/auth";
 import { loadEvent, shareParam } from "./load-event";
@@ -41,24 +44,22 @@ export async function generateMetadata({ params, searchParams }: { params: Param
   };
 }
 
-/** A map search for free-text places; "Online" and friends aren't on a map. */
-function mapHref(location: string) {
-  if (!location || /^(online|virtual|zoom|tbd)$/i.test(location.trim())) return null;
-  return `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: location })}`;
-}
-
 export default async function EventPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const { id } = await params;
   const query = await searchParams;
   const share = shareParam(query);
   const [event, user] = await Promise.all([loadEvent(id, share), getSessionUser()]);
   const rsvpResult = typeof query.rsvp === "string" ? query.rsvp : null;
-  if (event.guest) return <GuestEventPage event={event} signedIn={user !== null} share={share ?? null} rsvpResult={rsvpResult} />;
   const api = await serverApi();
-  const [comments, updates, polls] = await Promise.all([
+  if (event.guest) {
+    const schedule = await api.schedule.list({ eventId: id, share });
+    return <GuestEventPage event={event} schedule={schedule} signedIn={user !== null} share={share ?? null} rsvpResult={rsvpResult} />;
+  }
+  const [comments, updates, polls, schedule] = await Promise.all([
     api.comment.list({ eventId: id }),
     api.announcement.forEvent({ eventId: id }),
     api.poll.list({ eventId: id }),
+    api.schedule.list({ eventId: id }),
   ]);
   const groupSlug = event.group.slug!;
   const map = mapHref(event.location);
@@ -198,6 +199,8 @@ export default async function EventPage({ params, searchParams }: { params: Para
         ) : null}
       </Card>
 
+      <EventSchedule eventId={event.id} schedule={schedule} timeZoneLabel={zoneLabel(event)} />
+
       <PollList title="Polls" polls={polls} />
 
       {event.attendeesVisible ? (
@@ -243,11 +246,13 @@ type EventDetails = Awaited<ReturnType<typeof loadEvent>>;
  */
 function GuestEventPage({
   event,
+  schedule,
   signedIn,
   share,
   rsvpResult,
 }: {
   event: EventDetails;
+  schedule: ScheduleView;
   signedIn: boolean;
   share: string | null;
   rsvpResult: string | null;
@@ -364,8 +369,18 @@ function GuestEventPage({
           </div>
         ) : null}
       </Card>
+
+      <EventSchedule eventId={event.id} schedule={schedule} timeZoneLabel={zoneLabel(event)} />
     </div>
   );
+}
+
+/** "PST (America/Los Angeles)": the zone schedule times are in. */
+function zoneLabel(event: { startsAt: Date; timeZone: string }) {
+  const short = new Intl.DateTimeFormat("en-US", { timeZone: event.timeZone, timeZoneName: "short" })
+    .formatToParts(event.startsAt)
+    .find((p) => p.type === "timeZoneName")?.value;
+  return `${short} (${event.timeZone.replace(/_/g, " ")})`;
 }
 
 /** What happened after a guest's confirm link brought them back here. */
