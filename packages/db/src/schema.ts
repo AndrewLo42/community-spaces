@@ -14,6 +14,7 @@ import {
   REPORT_STATUSES,
   REPORT_TARGETS,
   RSVP_STATUSES,
+  type ItemKind,
   type TimeOfDay,
   type WeeklyHours,
 } from "@cs/core";
@@ -376,6 +377,11 @@ export const events = pgTable(
     shareCode: text("share_code").unique(),
     /** Whether that shared page shows the address and online link. */
     shareLocation: boolean("share_location").notNull().default(true),
+    /** Planning settings for its schedule: a full day's hours in minutes, the gap between things, lunch kept free. */
+    planDayStart: integer("plan_day_start").notNull().default(480),
+    planDayEnd: integer("plan_day_end").notNull().default(1320),
+    planBuffer: integer("plan_buffer").notNull().default(15),
+    planProtectLunch: boolean("plan_protect_lunch").notNull().default(false),
     /** When attendees were reminded. Cleared if the event moves, so they hear about the new time. */
     remindedAt: timestamp("reminded_at", { withTimezone: true }),
     ...timestamps,
@@ -399,6 +405,8 @@ export const scheduleItems = pgTable(
       .notNull()
       .references(() => events.id, { onDelete: "cascade" }),
     status: scheduleItemStatus("status").notNull().default("scheduled"),
+    /** "activity", "travel" (travel or a booking) or "meal". */
+    kind: text("kind").$type<ItemKind>().notNull().default("activity"),
     title: text("title").notNull(),
     /** Set for everything on the schedule; a suggestion may leave it out. */
     startsAt: timestamp("starts_at", { withTimezone: true }),

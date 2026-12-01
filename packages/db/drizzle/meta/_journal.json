@@ -169,6 +169,13 @@
       "when": 1796082569424,
       "tag": "0023_schedule_all_day",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796144893714,
+      "tag": "0024_plan_settings_kinds",
+      "breakpoints": true
     }
   ]
 }

@@ -42,11 +42,28 @@ export function costSummary(items: { costCents: number | null; currency: string 
 /** Lengths offered for "takes about", in minutes. */
 export const DURATION_OPTIONS = [30, 45, 60, 90, 120, 180, 240, 360] as const;
 export const DEFAULT_DURATION = 60;
-/** Gap the scheduler leaves around everything, to get from one thing to the next. */
+/** Gap the scheduler leaves around everything, to get from one thing to the next, by default. */
 export const SCHEDULE_BUFFER = 15;
-/** Days in the middle of a trip run from 8 AM to 10 PM. */
+/** Days in the middle of a trip run from 8 AM to 10 PM, by default. */
 export const DAY_START = 8 * 60;
 export const DAY_END = 22 * 60;
+/** The lunch hour kept free when an event protects lunch: 12:30 to 1:30. */
+export const LUNCH: [number, number] = [12 * 60 + 30, 13 * 60 + 30];
+export const BUFFER_OPTIONS = [0, 10, 15, 30, 45, 60] as const;
+
+/** How the organizer wants planning to go: the hours of a full day, gaps between things, and lunch. */
+export interface PlanSettings {
+  dayStart: number;
+  dayEnd: number;
+  buffer: number;
+  protectLunch: boolean;
+}
+export const DEFAULT_PLAN_SETTINGS: PlanSettings = { dayStart: DAY_START, dayEnd: DAY_END, buffer: SCHEDULE_BUFFER, protectLunch: false };
+
+/** What a schedule item is, for its color and grouping. */
+export const ITEM_KINDS = ["activity", "travel", "meal"] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+export const ITEM_KIND_LABELS: Record<ItemKind, string> = { activity: "Activity", travel: "Travel or booking", meal: "Meal" };
 
 const TOD_WINDOWS: Record<Exclude<TimeOfDay, "any">, [number, number]> = {
   morning: [8 * 60, 12 * 60],
@@ -73,6 +90,8 @@ export interface BusySlot {
   start: number;
   end: number;
   title: string;
+  /** Kept-free time like lunch: nothing else goes in it, but it needs no gap around it. */
+  noBuffer?: boolean;
 }
 
 export interface Candidate {
@@ -103,21 +122,42 @@ export interface Unplaced {
   reason: string;
 }
 
-/** The planning window of each day: the event's own start on its first day and end on its last. */
-export function planningDays(days: string[], firstStart: number, lastEnd: number): PlanningDay[] {
+/**
+ * The planning window of each day: the event's own start on its first day and
+ * end on its last, the organizer's day hours in between. A one-day event runs
+ * from its start to its end.
+ */
+export function planningDays(days: string[], firstStart: number, lastEnd: number, settings: PlanSettings = DEFAULT_PLAN_SETTINGS): PlanningDay[] {
   return days.map((date, i) => {
-    const start = i === 0 ? firstStart : DAY_START;
-    const end = i === days.length - 1 ? lastEnd : DAY_END;
+    const start = i === 0 ? firstStart : settings.dayStart;
+    const end = i === days.length - 1 ? lastEnd : settings.dayEnd;
     return { date, start: Math.min(start, end), end: Math.max(start, end) };
   });
 }
 
-/** The first start, in 15-minute steps, that leaves a buffer around everything already busy. */
-function findSlot(busy: { start: number; end: number }[], from: number, to: number, duration: number): number | null {
+/** The first start, in 15-minute steps, that leaves the buffer around everything already busy. */
+function findSlot(busy: BusySlot[], from: number, to: number, duration: number, buffer: number): number | null {
   for (let s = Math.ceil(from / 15) * 15; s + duration <= to; s += 15) {
-    if (busy.every((b) => s + duration + SCHEDULE_BUFFER <= b.start || s >= b.end + SCHEDULE_BUFFER)) return s;
+    if (
+      busy.every((b) => {
+        const gap = b.noBuffer ? 0 : buffer;
+        return s + duration + gap <= b.start || s >= b.end + gap;
+      })
+    )
+      return s;
   }
   return null;
+}
+
+/**
+ * Lunch slots to keep free: each day whose window covers 12:30–1:30 and has
+ * nothing scheduled over it already.
+ */
+export function lunchSlots(days: PlanningDay[], busy: BusySlot[]): BusySlot[] {
+  return days
+    .filter((d) => d.start <= LUNCH[0] && d.end >= LUNCH[1])
+    .filter((d) => !busy.some((b) => b.date === d.date && b.start < LUNCH[1] && b.end > LUNCH[0]))
+    .map((d) => ({ date: d.date, start: LUNCH[0], end: LUNCH[1], title: "Lunch", noBuffer: true }));
 }
 
 /**
@@ -126,13 +166,23 @@ function findSlot(busy: { start: number; end: number }[], from: number, to: numb
  * possible days, then the longest), inside opening hours where known, in
  * their preferred part of the day if there's room, on the least busy day.
  */
-export function proposeTimes(input: { days: PlanningDay[]; busy: BusySlot[]; candidates: Candidate[] }): {
+export function proposeTimes(input: {
+  days: PlanningDay[];
+  busy: BusySlot[];
+  candidates: Candidate[];
+  /** Minutes left between things; 15 by default. */
+  buffer?: number;
+  /** Keep 12:30–1:30 free on days that have room for it. */
+  protectLunch?: boolean;
+}): {
   proposals: Proposal[];
   unplaced: Unplaced[];
 } {
   const { days } = input;
+  const buffer = input.buffer ?? SCHEDULE_BUFFER;
   const byDate = new Map(days.map((d) => [d.date, d]));
-  const busy = new Map<string, BusySlot[]>(days.map((d) => [d.date, input.busy.filter((b) => b.date === d.date)]));
+  const allBusy = input.protectLunch ? [...input.busy, ...lunchSlots(days, input.busy)] : input.busy;
+  const busy = new Map<string, BusySlot[]>(days.map((d) => [d.date, allBusy.filter((b) => b.date === d.date)]));
   const load = new Map(days.map((d) => [d.date, busy.get(d.date)!.reduce((n, b) => n + (b.end - b.start), 0)]));
   const proposals: Proposal[] = [];
   const unplaced: Unplaced[] = [];
@@ -185,7 +235,7 @@ export function proposeTimes(input: { days: PlanningDay[]; busy: BusySlot[]; can
       for (const day of candidates) {
         const [ws, we] = tod === "any" ? [0, 1440] : TOD_WINDOWS[tod];
         for (const [o, cl] of openOn(c.hours, day.date) ?? [[0, 1440] as [number, number]]) {
-          const s = findSlot(busy.get(day.date)!, Math.max(ws, day.start, o), Math.min(we, day.end, cl), duration);
+          const s = findSlot(busy.get(day.date)!, Math.max(ws, day.start, o), Math.min(we, day.end, cl), duration, buffer);
           if (s === null) continue;
           const better =
             !best ||

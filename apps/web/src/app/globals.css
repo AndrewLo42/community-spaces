@@ -12,6 +12,9 @@
   --accent: #2f6f5e;
   --accent-fg: #ffffff;
   --danger: #a33a2c;
+  /* Schedule item types: activities use the accent. */
+  --travel: #a35d0d;
+  --meal: #4f5fa8;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -25,6 +28,8 @@
     --accent: #6fbfa6;
     --accent-fg: #0f1a16;
     --danger: #e0735f;
+    --travel: #e8a552;
+    --meal: #98a6ec;
   }
 }
 
@@ -38,6 +43,8 @@
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
   --color-danger: var(--danger);
+  --color-travel: var(--travel);
+  --color-meal: var(--meal);
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }

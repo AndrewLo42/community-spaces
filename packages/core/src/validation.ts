@@ -29,7 +29,7 @@ import {
 } from "./constants";
 import { isValidTimeZone, MAX_EVENT_CAPACITY, MAX_EVENT_DAYS, zonedTimeToUtc } from "./events";
 import { MAX_INTERVALS_PER_DAY, WEEKDAYS, type Weekday, type WeeklyHours } from "./hours";
-import { CURRENCIES, TIMES_OF_DAY } from "./scheduler";
+import { BUFFER_OPTIONS, CURRENCIES, ITEM_KINDS, TIMES_OF_DAY } from "./scheduler";
 import { DEFAULT_RADIUS_MILES, RADIUS_OPTIONS_MILES, type RadiusMiles } from "./places";
 import { cleanTags, MAX_GROUP_TAGS, MAX_TAG_LENGTH, normalizeTag } from "./tags";
 
@@ -307,6 +307,8 @@ export const weeklyHoursSchema = z
 
 /** One thing on an event's schedule, as the form sends it: a day and times in the event's zone. */
 const scheduleItemFields = {
+  /** Activity, travel or booking, or meal: its color and group. */
+  kind: z.enum(ITEM_KINDS).default("activity"),
   hours: weeklyHoursSchema,
   /** What it costs each person, in cents; null when free or unknown. */
   costCents: z.number().int().min(0).max(10_000_000).nullable().default(null),
@@ -352,6 +354,17 @@ function checkSuggestion(v: SuggestionFields, ctx: z.RefinementCtx) {
 export const suggestScheduleItemInput = suggestionShape.extend({ eventId: z.string().min(1) }).superRefine(checkSuggestion);
 /** Whoever suggested something can change it while it's still a suggestion. */
 export const editSuggestionInput = suggestionShape.extend({ itemId: z.string().min(1) }).superRefine(checkSuggestion);
+
+/** How the organizer wants the schedule planned: a full day's hours (minutes), the gap between things, and lunch. */
+export const scheduleSettingsInput = z
+  .object({
+    eventId: z.string().min(1),
+    dayStart: z.number().int().min(0).max(1440),
+    dayEnd: z.number().int().min(0).max(1440),
+    buffer: z.union(BUFFER_OPTIONS.map((b) => z.literal(b)) as [z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]),
+    protectLunch: z.boolean(),
+  })
+  .refine((v) => v.dayEnd - v.dayStart >= 60, { path: ["dayEnd"], message: "The day has to end at least an hour after it starts" });
 
 /** The organizer takes proposed times for several suggestions at once. */
 export const acceptProposalsInput = z.object({

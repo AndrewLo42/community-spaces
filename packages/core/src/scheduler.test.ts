@@ -148,3 +148,51 @@ describe("costs", () => {
     );
   });
 });
+
+describe("plan settings", () => {
+  it("uses the organizer's buffer", async () => {
+    const { proposeTimes } = await import("./scheduler");
+    const { proposals } = proposeTimes({
+      days: [{ date: "2026-12-12", start: h(8), end: h(12) }],
+      busy: [{ date: "2026-12-12", start: h(8), end: h(9), title: "Breakfast" }],
+      candidates: [candidate({ id: "walk" })],
+      buffer: 45,
+    });
+    assert.equal(proposals[0]!.start, h(9, 45));
+    const none = proposeTimes({
+      days: [{ date: "2026-12-12", start: h(8), end: h(12) }],
+      busy: [{ date: "2026-12-12", start: h(8), end: h(9), title: "Breakfast" }],
+      candidates: [candidate({ id: "walk" })],
+      buffer: 0,
+    });
+    assert.equal(none.proposals[0]!.start, h(9));
+  });
+
+  it("uses the organizer's day hours in the middle of a trip", async () => {
+    const { planningDays } = await import("./scheduler");
+    const days = planningDays(["2026-12-11", "2026-12-12", "2026-12-13"], h(16), h(14), { dayStart: h(10), dayEnd: h(18), buffer: 15, protectLunch: false });
+    assert.deepEqual(days[1], { date: "2026-12-12", start: h(10), end: h(18) });
+  });
+
+  it("keeps lunch free, without a gap around it", async () => {
+    const { proposeTimes } = await import("./scheduler");
+    const { proposals } = proposeTimes({
+      days: [{ date: "2026-12-12", start: h(11), end: h(15) }],
+      busy: [],
+      candidates: [candidate({ id: "long", durationMinutes: 120 }), candidate({ id: "short", durationMinutes: 90 })],
+      protectLunch: true,
+    });
+    const byId = Object.fromEntries(proposals.map((p) => [p.id, p]));
+    assert.ok(!proposals.some((p) => p.start < h(13, 30) && p.end > h(12, 30)), "nothing over lunch");
+    assert.equal(byId.long, undefined);
+    assert.deepEqual([byId.short!.start, byId.short!.end], [h(11), h(12, 30)], "right up to lunch, no gap needed");
+  });
+
+  it("doesn't add lunch when something's already scheduled then", async () => {
+    const { lunchSlots } = await import("./scheduler");
+    const days = [{ date: "2026-12-12", start: h(8), end: h(22) }];
+    assert.equal(lunchSlots(days, [{ date: "2026-12-12", start: h(12), end: h(13), title: "Picnic" }]).length, 0);
+    assert.equal(lunchSlots(days, []).length, 1);
+    assert.equal(lunchSlots([{ date: "2026-12-12", start: h(16), end: h(22) }], []).length, 0);
+  });
+});

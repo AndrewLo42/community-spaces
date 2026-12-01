@@ -2,11 +2,14 @@
 
 import type { ScheduleView } from "@cs/api";
 import {
+  BUFFER_OPTIONS,
   CURRENCIES,
+  ITEM_KIND_LABELS,
+  ITEM_KINDS,
+  LUNCH,
+  type ItemKind,
   formatClock,
   dayHoursText,
-  DAY_END,
-  DAY_START,
   DURATION_OPTIONS,
   formatDuration,
   hoursWarning,
@@ -42,6 +45,7 @@ type ItemValues = {
   timeOfDay: TimeOfDay;
   hoursText: Record<Weekday, string>;
   allDay: boolean;
+  kind: ItemKind;
   /** Per person, as typed: "40", "12.50"; blank when free or unknown. */
   cost: string;
   currency: Currency;
@@ -76,12 +80,14 @@ const votes = (n: number) => `${n} ${n === 1 ? "vote" : "votes"}`;
  */
 export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: string; schedule: ScheduleView; timeZoneLabel: string }) {
   const [form, setForm] = useState<FormMode | null>(null);
-  const [view, setView] = useState<"list" | "calendar">("list");
+  const [view, setView] = useState<View>("list");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Remember the last view picked, across events.
   useEffect(() => {
-    if (localStorage.getItem("schedule-view") === "calendar") setView("calendar");
+    const saved = localStorage.getItem("schedule-view");
+    if (saved === "calendar" || saved === "type") setView(saved);
   }, []);
-  const pickView = (v: "list" | "calendar") => {
+  const pickView = (v: View) => {
     setView(v);
     localStorage.setItem("schedule-view", v);
   };
@@ -111,15 +117,8 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
           {total ? <ViewToggle view={view} onChange={pickView} /> : null}
         </div>
       </div>
-      {schedule.cost ? (
-        <p className="text-sm">
-          <span className="font-medium">{schedule.cost.label}</span>
-          <span className="text-muted">
-            {" "}
-            for the {schedule.cost.priced} {schedule.cost.priced === 1 ? "item" : "items"} on the schedule with a cost
-          </span>
-        </p>
-      ) : null}
+      <SummaryLine schedule={schedule} onSettings={canEdit ? () => setSettingsOpen((o) => !o) : undefined} />
+      {settingsOpen && canEdit ? <PlanSettingsForm eventId={eventId} settings={schedule.settings} multiDay={multiDay} onDone={() => setSettingsOpen(false)} /> : null}
 
       {total === 0 ? (
         <p className="rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">
@@ -130,12 +129,6 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
             : canSuggest
               ? "Nothing's on the schedule yet. Got an idea? Suggest it, and the organizer decides what goes on."
               : "Nothing's on the schedule yet."}
-        </p>
-      ) : null}
-
-      {schedule.overlapCount ? (
-        <p role="status" className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
-          {schedule.overlapCount} things on the schedule overlap. They're marked below.
         </p>
       ) : null}
 
@@ -162,7 +155,7 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
                 {multiDay ? (
                   <h3 className="flex flex-wrap items-baseline justify-between gap-2 text-sm font-semibold">
                     {day.label}
-                    <span className="text-xs font-normal text-muted">{formatDuration(freeTime(day, days.length).free)} free</span>
+                    <span className="text-xs font-normal text-muted">{formatDuration(freeTime(day).free)} free</span>
                   </h3>
                 ) : null}
                 {day.items.length ? (
@@ -170,8 +163,14 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
                     {day.items
                       .filter((i) => i.allDay)
                       .map(row)}
-                    {freeTime(day, days.length).rows.map((r) =>
-                      r.kind === "item" ? row(r.item) : <FreeRow key={`free-${r.start}`} start={r.start} end={r.end} />,
+                    {freeTime(day).rows.map((r) =>
+                      r.kind === "item" ? (
+                        row(r.item)
+                      ) : r.kind === "lunch" ? (
+                        <LunchRow key="lunch" />
+                      ) : (
+                        <FreeRow key={`free-${r.start}`} start={r.start} end={r.end} />
+                      ),
                     )}
                   </ul>
                 ) : (
@@ -180,6 +179,23 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
               </div>
             ),
           )
+        : null}
+
+      {total && view === "type"
+        ? ITEM_KINDS.map((k) => {
+            const items = days.flatMap((d) => d.items.filter((i) => i.kind === k).map((i) => ({ ...i, dayLabel: d.label })));
+            return items.length ? (
+              <div key={k} className="space-y-1.5">
+                <h3 className="flex items-center gap-2 text-sm font-semibold">
+                  <KindDot kind={k} />
+                  {KIND_GROUPS[k]} · {items.length}
+                </h3>
+                <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
+                  {items.map((i) => formFor(i) ?? <ItemRow key={i.id} item={i} dayLabel={i.dayLabel} canEdit={canEdit} onEdit={() => setForm({ kind: "edit", item: i })} />)}
+                </ul>
+              </div>
+            ) : null;
+          })
         : null}
 
       {outside.length ? (
@@ -205,7 +221,9 @@ export function EventSchedule({ eventId, schedule, timeZoneLabel }: { eventId: s
       {suggestions.length ? (
         <div className="space-y-2 pt-2">
           <div className="space-y-0.5">
-            <h3 className="text-sm font-semibold">Suggestions · {suggestions.length}</h3>
+            <h3 id="suggestions" className="scroll-mt-4 text-sm font-semibold">
+              Suggestions · {suggestions.length}
+            </h3>
             <p className="text-xs text-muted">
               {canEdit
                 ? "Votes show what people want. Add one to the schedule to settle its time, or decline it."
@@ -297,7 +315,7 @@ function ConfirmButton({ label, confirmLabel, pending, onConfirm }: { label: str
   );
 }
 
-function ItemRow({ item, canEdit, onEdit }: { item: Item; canEdit: boolean; onEdit: () => void }) {
+function ItemRow({ item, canEdit, onEdit, dayLabel }: { item: Item; canEdit: boolean; onEdit: () => void; dayLabel?: string }) {
   const trpc = useTRPC();
   const router = useRouter();
   const remove = useMutation(trpc.schedule.remove.mutationOptions({ onSuccess: () => router.refresh() }));
@@ -306,9 +324,15 @@ function ItemRow({ item, canEdit, onEdit }: { item: Item; canEdit: boolean; onEd
 
   return (
     <li className="grid gap-x-4 gap-y-1 px-4 py-2 text-sm sm:grid-cols-[9rem_minmax(0,1fr)_auto] sm:items-center">
-      <span className="tabular-nums text-muted">{item.timeLabel}</span>
+      <span className="tabular-nums text-muted">
+        {dayLabel ? <span className="block text-xs">{dayLabel}</span> : null}
+        {item.timeLabel}
+      </span>
       <div className="min-w-0 space-y-0.5 py-1">
-        <p className="font-medium">{item.title}</p>
+        <p className="flex flex-wrap items-center gap-2 font-medium">
+          {item.title}
+          {item.kind !== "activity" && !dayLabel ? <KindTag kind={item.kind} /> : null}
+        </p>
         <ItemDetails item={item} />
         {item.overlaps.length ? <p className="text-xs font-medium text-danger">Overlaps {item.overlaps.join(", ")}</p> : null}
         {error ? <p className="text-danger">{errorMessage(error)}</p> : null}
@@ -383,6 +407,7 @@ function SuggestionCard({
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-baseline gap-x-3">
           <p className="font-medium">{item.title}</p>
+          {item.kind !== "activity" ? <KindTag kind={item.kind} /> : null}
           <span className="text-muted">{item.timeLabel}</span>
         </div>
         <ItemDetails item={item} />
@@ -482,6 +507,7 @@ function ItemForm({
           title: item.title,
           date: item.date,
           allDay: item.allDay,
+          kind: item.kind,
           startTime: item.startTime,
           endTime: item.endTime,
           location: item.location,
@@ -498,6 +524,7 @@ function ItemForm({
           title: "",
           date: suggesting || days.length > 1 ? "" : (days[0]?.date ?? ""),
           allDay: false,
+          kind: "activity",
           startTime: "",
           endTime: "",
           location: "",
@@ -541,6 +568,7 @@ function ItemForm({
       link: values.link,
       notes: values.notes,
       hours: read.hours,
+      kind: values.kind,
       costCents: values.cost.trim() ? Math.round(Number(values.cost) * 100) : null,
       currency: values.currency,
     };
@@ -575,9 +603,20 @@ function ItemForm({
           happen whenever there's room.
         </p>
       ) : null}
-      <Field label={suggesting ? "Your idea" : "What"} error={errors.title}>
-        <Input value={values.title} onChange={set("title")} placeholder="Dinner, Hike to the falls, Doors open…" required maxLength={120} autoFocus />
-      </Field>
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+        <Field label={suggesting ? "Your idea" : "What"} error={errors.title}>
+          <Input value={values.title} onChange={set("title")} placeholder="Dinner, Hike to the falls, Doors open…" required maxLength={120} autoFocus />
+        </Field>
+        <Field label="Type" error={errors.kind}>
+          <Select value={values.kind} onChange={(e) => setValues((v) => ({ ...v, kind: e.target.value as ItemKind }))}>
+            {ITEM_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {ITEM_KIND_LABELS[k]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
       <div className={cx("grid gap-4", allDay ? "sm:grid-cols-2" : showDay ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
         {showDay ? (
           <Field label={suggesting ? (flexible && days.length > 1 ? "From (optional)" : "Day (optional)") : "Day"} error={errors.date}>
@@ -801,11 +840,11 @@ function ProposedTimes({ eventId, count }: { eventId: string; count: number }) {
   );
 }
 
-/** "List" or "Calendar", for the schedule. */
-function ViewToggle({ view, onChange }: { view: "list" | "calendar"; onChange: (v: "list" | "calendar") => void }) {
+/** "By day", "By type" or "Calendar", for the schedule. */
+function ViewToggle({ view, onChange }: { view: View; onChange: (v: View) => void }) {
   return (
     <div role="group" aria-label="Schedule view" className="flex rounded-lg border border-line bg-surface p-0.5 text-xs">
-      {(["list", "calendar"] as const).map((v) => (
+      {(["list", "type", "calendar"] as const).map((v) => (
         <button
           key={v}
           type="button"
@@ -813,7 +852,7 @@ function ViewToggle({ view, onChange }: { view: "list" | "calendar"; onChange: (
           onClick={() => onChange(v)}
           className={cx("rounded-md px-2.5 py-1", view === v ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg")}
         >
-          {v === "list" ? "List" : "Calendar"}
+          {v === "list" ? "By day" : v === "type" ? "By type" : "Calendar"}
         </button>
       ))}
     </div>
@@ -888,7 +927,7 @@ function ScheduleCalendar({ days, onOpen }: { days: ScheduleView["days"]; onOpen
                 {d.items
                   .filter((i) => i.allDay)
                   .map((item) => (
-                    <li key={item.id} className="truncate rounded bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium">
+                    <li key={item.id} className={cx("truncate rounded border-l-2 px-1.5 py-0.5 text-[11px] font-medium", KIND_BLOCK[item.kind])}>
                       {onOpen ? (
                         <button type="button" onClick={() => onOpen(item)} className="w-full truncate text-left" title={`Edit ${item.title}`}>
                           {item.title}
@@ -916,6 +955,14 @@ function ScheduleCalendar({ days, onOpen }: { days: ScheduleView["days"]; onOpen
             {hours.map((h) => (
               <div key={h} className="absolute inset-x-0 border-t border-line/60" style={{ top: y(h) }} aria-hidden="true" />
             ))}
+            {d.lunch ? (
+              <div
+                className="absolute inset-x-1 rounded border border-dashed border-line text-center text-[10px] leading-tight text-muted"
+                style={{ top: y(LUNCH[0]) + 1, height: y(LUNCH[1]) - y(LUNCH[0]) - 2 }}
+              >
+                Lunch
+              </div>
+            ) : null}
             {d.start > first ? (
               <div className="absolute inset-x-0 top-0 bg-line/30" style={{ height: y(Math.min(d.start, last)) }} title="Before the event starts" />
             ) : null}
@@ -940,7 +987,7 @@ function ScheduleCalendar({ days, onOpen }: { days: ScheduleView["days"]; onOpen
                 );
                 const className = cx(
                   "absolute overflow-hidden rounded-md border-l-2 px-1.5 py-1 text-left text-[11px] leading-tight",
-                  item.overlaps.length ? "border-danger bg-danger/15" : "border-accent bg-accent/15",
+                  item.overlaps.length ? "border-danger bg-danger/15" : KIND_BLOCK[item.kind],
                 );
                 return (
                   <li key={item.id} style={style} className={className}>
@@ -964,22 +1011,25 @@ function ScheduleCalendar({ days, onOpen }: { days: ScheduleView["days"]; onOpen
 
 /**
  * A day's timed items in order, with the gaps of an hour or more between
- * them, and how much free time the day has. The day runs from the event's
- * start (or 8 AM) to its end (or 10 PM), and to midnight for a one-day event
- * without an end.
+ * them, the lunch hour if it's kept free, and how much free time the day has,
+ * over its planning window (the event's start and end, the planning hours
+ * in between).
  */
-function freeTime(day: ScheduleView["days"][number], dayCount: number) {
-  const lo = day.start > 0 ? day.start : DAY_START;
-  const hi = day.end < 1440 ? day.end : dayCount === 1 ? 1440 : DAY_END;
-  const timed = day.items.filter((i) => !i.allDay).map((item) => ({ item, span: itemMinutes(item) }));
-  const rows: ({ kind: "item"; item: Item } | { kind: "free"; start: number; end: number })[] = [];
+function freeTime(day: ScheduleView["days"][number]) {
+  const lo = day.planStart;
+  const hi = day.planEnd;
+  const spans: { kind: "item" | "lunch"; item?: Item; span: [number, number] }[] = [
+    ...day.items.filter((i) => !i.allDay).map((item) => ({ kind: "item" as const, item, span: itemMinutes(item) })),
+    ...(day.lunch ? [{ kind: "lunch" as const, span: LUNCH }] : []),
+  ].sort((a, b) => a.span[0] - b.span[0]);
+  const rows: ({ kind: "item"; item: Item } | { kind: "lunch" } | { kind: "free"; start: number; end: number })[] = [];
   let cursor = lo;
   let free = 0;
-  for (const { item, span } of timed) {
-    if (span[0] - cursor >= 60) rows.push({ kind: "free", start: cursor, end: span[0] });
-    if (span[0] > cursor) free += Math.min(span[0], hi) - Math.min(cursor, hi);
-    rows.push({ kind: "item", item });
-    cursor = Math.max(cursor, span[1]);
+  for (const s of spans) {
+    if (s.span[0] - cursor >= 60) rows.push({ kind: "free", start: cursor, end: s.span[0] });
+    if (s.span[0] > cursor) free += Math.max(0, Math.min(s.span[0], hi) - Math.min(cursor, hi));
+    rows.push(s.kind === "item" ? { kind: "item", item: s.item! } : { kind: "lunch" });
+    cursor = Math.max(cursor, s.span[1]);
   }
   if (hi - cursor >= 60) rows.push({ kind: "free", start: cursor, end: hi });
   if (hi > cursor) free += hi - cursor;
@@ -995,5 +1045,178 @@ function FreeRow({ start, end }: { start: number; end: number }) {
       </span>
       <span>Free · {formatDuration(end - start)}</span>
     </li>
+  );
+}
+
+type View = "list" | "type" | "calendar";
+
+const KIND_GROUPS: Record<ItemKind, string> = { activity: "Activities", travel: "Travel and bookings", meal: "Meals" };
+/** Calendar block colors by type. */
+const KIND_BLOCK: Record<ItemKind, string> = {
+  activity: "border-accent bg-accent/15",
+  travel: "border-travel bg-travel/15",
+  meal: "border-meal bg-meal/15",
+};
+const KIND_TEXT: Record<ItemKind, string> = { activity: "text-accent", travel: "text-travel", meal: "text-meal" };
+const KIND_DOT: Record<ItemKind, string> = { activity: "bg-accent", travel: "bg-travel", meal: "bg-meal" };
+
+function KindDot({ kind }: { kind: ItemKind }) {
+  return <span aria-hidden="true" className={cx("inline-block h-2 w-2 rounded-full", KIND_DOT[kind])} />;
+}
+
+/** "Travel" or "Meal" beside an item's name; activities, the usual kind, go unlabeled. */
+function KindTag({ kind }: { kind: ItemKind }) {
+  return (
+    <span className={cx("inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide", KIND_TEXT[kind])}>
+      <KindDot kind={kind} />
+      {kind === "travel" ? "Travel" : ITEM_KIND_LABELS[kind]}
+    </span>
+  );
+}
+
+/** The 12:30–1:30 hour the organizer keeps free. */
+function LunchRow() {
+  return (
+    <li className="grid gap-x-4 px-4 py-1.5 text-xs text-muted sm:grid-cols-[9rem_minmax(0,1fr)]">
+      <span className="tabular-nums">
+        {formatClock(LUNCH[0])} – {formatClock(LUNCH[1])}
+      </span>
+      <span>Lunch, kept free</span>
+    </li>
+  );
+}
+
+/**
+ * The schedule at a glance: what it costs, clashes, suggestions waiting, how
+ * many of them would fit, and how planning is set up (which the organizer
+ * can change).
+ */
+function SummaryLine({ schedule, onSettings }: { schedule: ScheduleView; onSettings?: () => void }) {
+  const { cost, overlapCount, suggestions, fits, settings, days } = schedule;
+  const pill = "rounded-full px-2.5 py-0.5 text-xs font-medium";
+  const planning = [
+    days.length > 1 ? `${days.length} days, ${formatClock(settings.dayStart)}–${formatClock(settings.dayEnd)}` : null,
+    settings.buffer ? `${formatDuration(settings.buffer)} between things` : "no gaps between things",
+    settings.protectLunch ? "lunch kept free" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (!cost && !overlapCount && !suggestions.length && !onSettings) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {cost ? (
+        <span className={cx(pill, "bg-accent/15 text-fg")} title={`For the ${cost.priced} items on the schedule with a cost`}>
+          {cost.label}
+        </span>
+      ) : null}
+      {overlapCount ? <span className={cx(pill, "bg-danger/15 text-danger")}>{overlapCount} overlap</span> : null}
+      {suggestions.length ? (
+        <a href="#suggestions" className={cx(pill, "bg-surface-2 text-fg hover:underline")}>
+          {suggestions.length} {suggestions.length === 1 ? "suggestion" : "suggestions"} waiting
+        </a>
+      ) : null}
+      {fits ? (
+        <span className={cx(pill, fits.placed === fits.total ? "bg-accent/15 text-fg" : "bg-surface-2 text-muted")}>
+          {fits.placed} of {fits.total} would fit
+        </span>
+      ) : null}
+      {onSettings ? (
+        <button type="button" onClick={onSettings} className={cx(pill, "bg-surface-2 text-muted hover:text-fg")}>
+          {planning} · Change
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Times as the settings form shows them: 480 → "08:00". */
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/** The organizer's planning settings: a full day's hours, the gap between things, lunch. */
+function PlanSettingsForm({
+  eventId,
+  settings,
+  multiDay,
+  onDone,
+}: {
+  eventId: string;
+  settings: ScheduleView["settings"];
+  multiDay: boolean;
+  onDone: () => void;
+}) {
+  const trpc = useTRPC();
+  const router = useRouter();
+  const [values, setValues] = useState({
+    dayStart: hhmm(settings.dayStart),
+    dayEnd: hhmm(settings.dayEnd === 1440 ? 1439 : settings.dayEnd),
+    buffer: settings.buffer,
+    protectLunch: settings.protectLunch,
+  });
+  const save = useMutation(
+    trpc.schedule.setSettings.mutationOptions({
+      onSuccess: () => {
+        onDone();
+        router.refresh();
+      },
+    }),
+  );
+  const errors = fieldErrors(save.error);
+
+  return (
+    <form
+      className="space-y-4 rounded-lg border border-line bg-surface p-4 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate({
+          eventId,
+          dayStart: toMinutes(values.dayStart),
+          dayEnd: toMinutes(values.dayEnd),
+          buffer: values.buffer,
+          protectLunch: values.protectLunch,
+        });
+      }}
+    >
+      <div>
+        <p className="font-medium">Planning settings</p>
+        <p className="text-xs text-muted">
+          Used for proposed times and free time.{" "}
+          {multiDay ? "The first and last days follow the event's own start and end; these hours are for the days in between." : null}
+        </p>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {multiDay ? (
+          <>
+            <Field label="Days start" error={errors.dayStart}>
+              <Input type="time" step={900} value={values.dayStart} onChange={(e) => setValues((v) => ({ ...v, dayStart: e.target.value }))} required />
+            </Field>
+            <Field label="Days end" error={errors.dayEnd}>
+              <Input type="time" step={900} value={values.dayEnd} onChange={(e) => setValues((v) => ({ ...v, dayEnd: e.target.value }))} required />
+            </Field>
+          </>
+        ) : null}
+        <Field label="Between things" error={errors.buffer}>
+          <Select value={values.buffer} onChange={(e) => setValues((v) => ({ ...v, buffer: Number(e.target.value) }))}>
+            {BUFFER_OPTIONS.map((b) => (
+              <option key={b} value={b}>
+                {b === 0 ? "No gap" : formatDuration(b)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={values.protectLunch} onChange={(e) => setValues((v) => ({ ...v, protectLunch: e.target.checked }))} />
+        Keep lunch free, 12:30–1:30, on days with room for it
+      </label>
+      {save.error && !Object.keys(errors).length ? <p className="text-danger">{errorMessage(save.error)}</p> : null}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={save.isPending}>
+          {save.isPending ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </form>
   );
 }

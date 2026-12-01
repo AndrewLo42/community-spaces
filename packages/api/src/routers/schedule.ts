@@ -7,8 +7,11 @@ import {
   formatMoney,
   formatWeeklyHours,
   hoursWarning,
+  lunchSlots,
   planningDays,
   proposeTimes,
+  scheduleSettingsInput,
+  type PlanSettings,
   TIME_OF_DAY_LABELS,
   type BusySlot,
   type Candidate,
@@ -30,7 +33,7 @@ import {
   zonedTimeToUtc,
   type ScheduleItemFields,
 } from "@cs/core";
-import { and, asc, count, desc, eq, inArray, ne, scheduleItems, scheduleVotes, sql, users, type Db, type events } from "@cs/db";
+import { and, asc, count, desc, eq, inArray, ne, scheduleItems, scheduleVotes, sql, users, type Db, events } from "@cs/db";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { audienceIds } from "../lib/announcements";
@@ -95,6 +98,52 @@ function flexibleLabel(r: ItemRow) {
   return [days, r.durationMinutes ? `about ${formatDuration(r.durationMinutes)}` : null, r.timeOfDay !== "any" ? TIME_OF_DAY_LABELS[r.timeOfDay] : null]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** An event's planning settings. */
+function planSettings(event: EventRow): PlanSettings {
+  return { dayStart: event.planDayStart, dayEnd: event.planDayEnd, buffer: event.planBuffer, protectLunch: event.planProtectLunch };
+}
+
+/** Each day's planning window, in minutes: the event's start and end on its first and last days, the settings' hours between. */
+function eventPlanningDays(event: EventRow) {
+  const dates = eventDays(event);
+  const first = utcToZonedTime(event.startsAt, event.timeZone);
+  const last = utcToZonedTime(scheduleWindow(event).end, event.timeZone);
+  const lastEnd = last.date === dates[dates.length - 1] ? toMinutes(last.time) : 1440;
+  return planningDays(dates, toMinutes(first.time), lastEnd, planSettings(event));
+}
+
+/** Timed scheduled items as busy slots for the scheduler; all-day ones are background. */
+function busySlots(event: EventRow, rows: ItemRow[]): BusySlot[] {
+  return rows
+    .filter((r) => r.status === "scheduled" && r.startsAt && !r.allDay)
+    .map((r) => ({ ...wallMinutes(event, r.startsAt!, r.endsAt), title: r.title }));
+}
+
+/** The scheduler's proposals for the open suggestions, with the event's own settings. */
+function planProposals(event: EventRow, rows: ItemRow[]) {
+  const settings = planSettings(event);
+  const suggestions = rows.filter((r) => r.status === "suggested");
+  const candidates: Candidate[] = suggestions.map((r) => ({
+    id: r.id,
+    title: r.title,
+    votes: r.voteCount,
+    fixed: r.startsAt ? wallMinutes(event, r.startsAt, r.endsAt) : null,
+    from: r.day,
+    until: r.untilDay,
+    durationMinutes: r.durationMinutes,
+    timeOfDay: r.timeOfDay,
+    hours: r.hours,
+  }));
+  const result = proposeTimes({
+    days: eventPlanningDays(event),
+    busy: busySlots(event, rows),
+    candidates,
+    buffer: settings.buffer,
+    protectLunch: settings.protectLunch,
+  });
+  return { ...result, suggestions };
 }
 
 /**
@@ -200,6 +249,7 @@ export const scheduleRouter = router({
       return {
         id: r.id,
         status: r.status,
+        kind: r.kind,
         title: r.title,
         startsAt: r.startsAt,
         endsAt: r.endsAt,
@@ -255,6 +305,13 @@ export const scheduleRouter = router({
         .filter((b) => b !== a && b.startsAt! < aEnd && (b.endsAt ?? new Date(b.startsAt!.getTime() + DEFAULT_DURATION * 60_000)) > a.startsAt!)
         .map((b) => b.title);
     }
+    const planning = eventPlanningDays(event);
+    const settings = planSettings(event);
+    const lunchDays = new Set(
+      settings.protectLunch ? lunchSlots(planning, busySlots(event, rows.map((r) => r.item))).map((l) => l.date) : [],
+    );
+    // For the organizer's summary: how many open suggestions the scheduler could fit right now.
+    const fit = canEdit && rows.some((r) => r.item.status === "suggested") ? planProposals(event, rows.map((r) => r.item)) : null;
     const window = scheduleWindow(event);
     const windowStart = utcToZonedTime(window.start, event.timeZone);
     const windowEnd = utcToZonedTime(window.end, event.timeZone);
@@ -262,6 +319,11 @@ export const scheduleRouter = router({
       days: days.map((date, i) => ({
         date,
         label: formatDayLabel(date),
+        /** The planning window for free time and the calendar: the settings' hours, the event's own ends. */
+        planStart: planning[i]!.start,
+        planEnd: planning[i]!.end,
+        /** Whether 12:30–1:30 is being kept free that day. */
+        lunch: lunchDays.has(date),
         /** When the event is on that day, in minutes: its start on the first day, its end on the last. */
         start: i === 0 ? toMinutes(windowStart.time) : 0,
         end: i === days.length - 1 && windowEnd.date === date ? toMinutes(windowEnd.time) : 1440,
@@ -277,6 +339,9 @@ export const scheduleRouter = router({
         .sort((a, b) => b.voteCount - a.voteCount),
       /** Declined suggestions, for the organizer to bring back if they change their mind. */
       declined: canEdit ? rows.filter((r) => r.item.status === "declined").map(view) : [],
+      settings,
+      /** Open suggestions the scheduler could place, out of all of them (organizer only). */
+      fits: fit ? { placed: fit.proposals.length, total: fit.suggestions.length } : null,
       /** How many scheduled items clash with another. */
       overlapCount: timed.filter((i) => i.overlaps.length > 0).length,
       canEdit,
@@ -297,6 +362,7 @@ export const scheduleRouter = router({
       .values({
         eventId,
         title: fields.title,
+        kind: fields.kind,
         hours: fields.hours,
         costCents: fields.costCents,
         currency: fields.currency,
@@ -321,6 +387,7 @@ export const scheduleRouter = router({
       .update(scheduleItems)
       .set({
         title: fields.title,
+        kind: fields.kind,
         hours: fields.hours,
         costCents: fields.costCents,
         currency: fields.currency,
@@ -376,6 +443,7 @@ export const scheduleRouter = router({
         untilDay: times.startsAt ? null : input.untilDate || null,
         durationMinutes: times.startsAt ? null : input.durationMinutes,
         timeOfDay: times.startsAt ? "any" : input.timeOfDay,
+        kind: input.kind,
         hours: input.hours,
         costCents: input.costCents,
         currency: input.currency,
@@ -426,6 +494,7 @@ export const scheduleRouter = router({
       .set({
         status: "scheduled",
         title: fields.title,
+        kind: fields.kind,
         hours: fields.hours,
         costCents: fields.costCents,
         currency: fields.currency,
@@ -469,6 +538,7 @@ export const scheduleRouter = router({
         untilDay: times.startsAt ? null : input.untilDate || null,
         durationMinutes: times.startsAt ? null : input.durationMinutes,
         timeOfDay: times.startsAt ? "any" : input.timeOfDay,
+        kind: input.kind,
         hours: input.hours,
         costCents: input.costCents,
         currency: input.currency,
@@ -502,6 +572,16 @@ export const scheduleRouter = router({
     return { id: item.id };
   }),
 
+  /** The organizer's planning settings: a full day's hours, the gap between things, and lunch. */
+  setSettings: protectedProcedure.input(scheduleSettingsInput).mutation(async ({ ctx, input }) => {
+    const event = await loadForEditing(ctx.db, input.eventId, ctx.user.id);
+    await ctx.db
+      .update(events)
+      .set({ planDayStart: input.dayStart, planDayEnd: input.dayEnd, planBuffer: input.buffer, planProtectLunch: input.protectLunch })
+      .where(eq(events.id, event.id));
+    return { id: event.id };
+  }),
+
   /** Not this time. Declined suggestions stay where the organizer can bring them back. */
   decline: protectedProcedure.input(z.object({ itemId: z.string() })).mutation(async ({ ctx, input }) => {
     await loadSuggestionForDeciding(ctx.db, input.itemId, ctx.user.id, ["suggested"]);
@@ -525,27 +605,7 @@ export const scheduleRouter = router({
       .select()
       .from(scheduleItems)
       .where(and(eq(scheduleItems.eventId, event.id), ne(scheduleItems.status, "declined")));
-    const dates = eventDays(event);
-    const first = utcToZonedTime(event.startsAt, event.timeZone);
-    const last = utcToZonedTime(scheduleWindow(event).end, event.timeZone);
-    const days = planningDays(dates, toMinutes(first.time), last.date === dates[dates.length - 1] ? toMinutes(last.time) : 1440);
-
-    const busy: BusySlot[] = rows
-      .filter((r) => r.status === "scheduled" && r.startsAt && !r.allDay)
-      .map((r) => ({ ...wallMinutes(event, r.startsAt!, r.endsAt), title: r.title }));
-    const suggestions = rows.filter((r) => r.status === "suggested");
-    const candidates: Candidate[] = suggestions.map((r) => ({
-      id: r.id,
-      title: r.title,
-      votes: r.voteCount,
-      fixed: r.startsAt ? wallMinutes(event, r.startsAt, r.endsAt) : null,
-      from: r.day,
-      until: r.untilDay,
-      durationMinutes: r.durationMinutes,
-      timeOfDay: r.timeOfDay,
-      hours: r.hours,
-    }));
-    const { proposals, unplaced } = proposeTimes({ days, busy, candidates });
+    const { proposals, unplaced, suggestions } = planProposals(event, rows);
     const title = new Map(suggestions.map((r) => [r.id, r.title]));
     return {
       proposals: proposals.map((p) => {
