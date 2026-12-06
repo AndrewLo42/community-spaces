@@ -130,7 +130,7 @@ export function GroupSettingsFields<T extends GroupSettings>({
         <div>
           <div className="space-y-1.5">
             <span className="text-sm font-medium">Accent color</span>
-            <div className="flex gap-2 py-1">
+            <div className="flex flex-wrap gap-2 py-1">
               {GROUP_ACCENTS.map((color) => (
                 <button
                   key={color}

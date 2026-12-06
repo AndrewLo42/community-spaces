@@ -163,12 +163,16 @@ export const ROLE_LABELS: Record<MemberRole, string> = {
 };
 
 
-/** Accent swatches an owner can pick for their group. */
+/** Accent swatches an owner can pick for their group. Each has at least 4.5:1 contrast with white. */
 export const GROUP_ACCENTS = [
-  "#2f6f5e", // pine
+  "#2f6f5e", // pine (the default)
+  "#22707e", // teal
+  "#5b6a28", // moss
   "#3b5b92", // lake
-  "#8a4b2f", // clay
+  "#4b4a98", // indigo
   "#6b4f8a", // plum
+  "#a03c5a", // berry
+  "#8a4b2f", // clay
   "#9a6b12", // ochre
   "#4a5560", // slate
 ] as const;
