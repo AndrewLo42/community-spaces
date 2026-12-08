@@ -14,6 +14,13 @@ const PAGE_SIZE = 30;
 
 const unreadOf = (userId: string) => and(eq(notifications.userId, userId), isNull(notifications.readAt));
 
+/**
+ * Marks rows read without touching updatedAt. updatedAt is when the activity
+ * last happened (it's what the list shows and sorts by), and the table's
+ * automatic onUpdate would otherwise reset it to the moment it was read.
+ */
+const markedRead = () => ({ readAt: new Date(), updatedAt: sql`${notifications.updatedAt}` });
+
 const POST_TYPES: NotificationType[] = ["comment", "reply", "post_approved", "post_declined"];
 
 /**
@@ -95,7 +102,7 @@ export const notificationRouter = router({
   }),
 
   markAllRead: protectedProcedure.mutation(async ({ ctx }) => {
-    await ctx.db.update(notifications).set({ readAt: new Date() }).where(unreadOf(ctx.user.id));
+    await ctx.db.update(notifications).set(markedRead()).where(unreadOf(ctx.user.id));
     return { ok: true };
   }),
 
@@ -109,7 +116,7 @@ export const notificationRouter = router({
           : and(eq(notifications.type, "mod_queue"), eq(notifications.groupId, input.modQueueGroupId));
     const updated = await ctx.db
       .update(notifications)
-      .set({ readAt: new Date() })
+      .set(markedRead())
       .where(and(unreadOf(ctx.user.id), target))
       .returning({ id: notifications.id });
     return { updated: updated.length };
@@ -118,7 +125,7 @@ export const notificationRouter = router({
   markRead: protectedProcedure.input(markReadInput).mutation(async ({ ctx, input }) => {
     await ctx.db
       .update(notifications)
-      .set({ readAt: new Date() })
+      .set(markedRead())
       .where(and(unreadOf(ctx.user.id), inArray(notifications.id, input.ids)));
     return { ok: true };
   }),
