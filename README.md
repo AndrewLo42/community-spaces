@@ -49,7 +49,8 @@ Sign in with any email. In dev, the magic link is printed in the server terminal
 |---|---|
 | `pnpm dev` | run the web app |
 | `pnpm typecheck` | typecheck every package |
-| `pnpm test` | run permission and notification-wording tests |
+| `pnpm test` | run the unit tests (no database) |
+| `pnpm --filter @cs/api test:integration` | run the API routers against the local Postgres (`postgres://localhost:5432/community_spaces`, or `TEST_DATABASE_URL`; any other host is refused). Test data uses `guest-test-` names and is deleted afterwards |
 | `pnpm db:generate` | create a migration after editing `packages/db/src/schema.ts` |
 | `pnpm db:migrate` | apply migrations |
 | `pnpm db:places` | load or refresh the US towns list |
