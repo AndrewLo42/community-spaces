@@ -12,7 +12,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/*.test.ts src/lib/*.test.ts"
+    "test": "tsx --test src/*.test.ts src/lib/*.test.ts",
+    "test:integration": "tsx --test --test-concurrency=1 src/integration/*.test.ts"
   },
   "dependencies": {
     "@cs/core": "workspace:*",
