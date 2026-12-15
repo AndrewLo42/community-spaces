@@ -82,6 +82,17 @@ export class RecordingHost {
 
 export type Role = "member" | "moderator" | "admin" | "owner";
 
+/**
+ * On GitHub Actions, Postgres runs as a service container: the tests reach it
+ * through localhost, but the server reports its Docker network address
+ * (172.16.0.0/12). Accept that range there only.
+ */
+function isActionsServiceAddr(addr: string): boolean {
+  if (process.env.GITHUB_ACTIONS !== "true") return false;
+  const m = /^172\.(\d+)\.\d+\.\d+(\/32)?$/.exec(addr);
+  return m !== null && Number(m[1]) >= 16 && Number(m[1]) <= 31;
+}
+
 export class Fixture {
   readonly db: Db;
   private readonly close: () => Promise<void>;
@@ -100,7 +111,7 @@ export class Fixture {
     const [row] = await this.db.execute<{ addr: string | null }>(sql`select inet_server_addr()::text as addr`);
     const addr = row?.addr ?? null;
     // null means a Unix socket, which is local by definition.
-    if (addr !== null && !["127.0.0.1/32", "::1/128", "127.0.0.1", "::1"].includes(addr)) {
+    if (addr !== null && !["127.0.0.1/32", "::1/128", "127.0.0.1", "::1"].includes(addr) && !isActionsServiceAddr(addr)) {
       throw new Error(`Connected to ${addr}, which isn't local; stopping`);
     }
   }
