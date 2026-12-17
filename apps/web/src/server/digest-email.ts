@@ -65,10 +65,10 @@ export function renderDigestEmail(digest: Digest, user: DigestUser, baseUrl: str
     text.push("");
   }
 
-  const footer = `You get this ${user.emailDigest} summary from Community Spaces. Change how often on your profile (${baseUrl}/profile) or unsubscribe: ${unsubscribeUrl}`;
+  const footer = `You get this ${user.emailDigest} summary from Namu. Change how often on your profile (${baseUrl}/profile) or unsubscribe: ${unsubscribeUrl}`;
   text.push("--", footer);
   html.push(
-    `<p style="margin-top:32px;font-size:12px;color:#646b66">You get this ${user.emailDigest} summary from Community Spaces. <a href="${baseUrl}/profile" style="color:#646b66">Change how often</a> · <a href="${unsubscribeUrl}" style="color:#646b66">Unsubscribe</a></p></div>`,
+    `<p style="margin-top:32px;font-size:12px;color:#646b66">You get this ${user.emailDigest} summary from Namu. <a href="${baseUrl}/profile" style="color:#646b66">Change how often</a> · <a href="${unsubscribeUrl}" style="color:#646b66">Unsubscribe</a></p></div>`,
   );
 
   return { subject, text: text.join("\n"), html: html.join("\n") };

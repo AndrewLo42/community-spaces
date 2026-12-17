@@ -36,7 +36,7 @@ function render(a: AnnouncementEmail, recipient: { id: string; name: string; gue
     `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#1f2421;line-height:1.5">`,
     `<p style="color:#646b66;font-size:14px">${escape(from)}</p>`,
     `<div style="border-left:3px solid #2f6f5e;padding:4px 0 4px 14px;white-space:pre-line">${escape(a.body)}</div>`,
-    `<p><a href="${href}" style="color:#2f6f5e">Open in Community Spaces</a></p>`,
+    `<p><a href="${href}" style="color:#2f6f5e">Open in Namu</a></p>`,
     recipient.guest
       ? `<p style="color:#646b66;font-size:12px;margin-top:32px">You're getting this because you RSVP'd to ${escape(a.eventTitle ?? "this event")}. To stop, <a href="${href}" style="color:#646b66">change your RSVP to “Can't go”</a>.</p>`
       : `<p style="color:#646b66;font-size:12px;margin-top:32px">You're getting this because you're ${
