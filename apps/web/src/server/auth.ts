@@ -31,12 +31,12 @@ export const auth = betterAuth({
         // Guests RSVPing from an event page get a link that confirms their answer (see rsvp-link.ts).
         const callback = new URL(url).searchParams.get("callbackURL") ?? "";
         const rsvp = /^\/e\/[^/]+\/rsvp\?/.test(callback);
-        const action = rsvp ? "Confirm your RSVP" : "Sign in to Community Spaces";
+        const action = rsvp ? "Confirm your RSVP" : "Sign in to Namu";
         await sendEmail({
           to: email,
-          subject: rsvp ? "Confirm your RSVP" : "Your Community Spaces sign-in link",
-          text: `${action}: ${url}\n\nThis link expires in 5 minutes.${rsvp ? " It also signs you in to Community Spaces." : ""}`,
-          html: `<p><a href="${url}">${action}</a></p><p>This link expires in 5 minutes.${rsvp ? " It also signs you in to Community Spaces." : ""}</p>`,
+          subject: rsvp ? "Confirm your RSVP" : "Your Namu sign-in link",
+          text: `${action}: ${url}\n\nThis link expires in 5 minutes.${rsvp ? " It also signs you in to Namu." : ""}`,
+          html: `<p><a href="${url}">${action}</a></p><p>This link expires in 5 minutes.${rsvp ? " It also signs you in to Namu." : ""}</p>`,
         });
       },
     }),
