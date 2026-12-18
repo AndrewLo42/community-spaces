@@ -57,6 +57,8 @@ export function EventForm(
   const update = useMutation(trpc.event.update.mutationOptions());
   const mutation = props.mode === "create" ? create : update;
   const errors = fieldErrors(mutation.error);
+  // Stays locked after success too, while the new page loads, so a second click can't plan the event twice.
+  const busy = mutation.isPending || mutation.isSuccess;
   const set = (key: keyof EventFormValues) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value }));
   const today = new Date().toLocaleDateString("en-CA");
   // The end date follows the start date until someone picks a later one.
@@ -67,6 +69,7 @@ export function EventForm(
   const dayCount = multiDay ? Math.round((Date.parse(endDate) - Date.parse(values.date)) / 86_400_000) + 1 : 1;
 
   function submit() {
+    if (busy) return;
     const fields = {
       ...values,
       // Same day as the start: a one-day event (an end time before the start means past midnight).
@@ -164,8 +167,8 @@ export function EventForm(
         <ButtonLink href={props.cancelHref} variant="ghost">
           Cancel
         </ButtonLink>
-        <Button type="submit" disabled={mutation.isPending}>
-          {props.mode === "create" ? (mutation.isPending ? "Planning…" : "Plan event") : mutation.isPending ? "Saving…" : "Save changes"}
+        <Button type="submit" disabled={busy}>
+          {props.mode === "create" ? (busy ? "Planning…" : "Plan event") : busy ? "Saving…" : "Save changes"}
         </Button>
       </div>
     </form>

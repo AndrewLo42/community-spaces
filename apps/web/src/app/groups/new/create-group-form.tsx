@@ -46,12 +46,15 @@ export function CreateGroupForm({ host }: { host: string }) {
   });
 
   const errors = fieldErrors(create.error);
+  // Stays locked after success too, while the group page loads, so a second click can't create it twice.
+  const busy = create.isPending || create.isSuccess;
 
   return (
     <form
       className="space-y-8"
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy) return;
         create.mutate(form, {
           onSuccess: (group) => {
             router.push(`/g/${group.slug}`);
@@ -113,8 +116,8 @@ export function CreateGroupForm({ host }: { host: string }) {
       {create.error ? <p className="text-sm text-danger">{errorMessage(create.error)}</p> : null}
 
       <div className="flex justify-end">
-        <Button type="submit" disabled={create.isPending}>
-          {create.isPending ? "Creating…" : "Create group"}
+        <Button type="submit" disabled={busy}>
+          {busy ? "Creating…" : "Create group"}
         </Button>
       </div>
     </form>

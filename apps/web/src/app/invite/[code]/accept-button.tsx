@@ -18,10 +18,13 @@ export function AcceptInviteButton({ code }: { code: string }) {
     }),
   );
 
+  // Stays locked after success too, while the group page loads.
+  const busy = accept.isPending || accept.isSuccess;
+
   return (
     <div className="space-y-2">
-      <Button disabled={accept.isPending} onClick={() => accept.mutate({ code })}>
-        {accept.isPending ? "Joining…" : "Join group"}
+      <Button disabled={busy} onClick={() => !busy && accept.mutate({ code })}>
+        {busy ? "Joining…" : "Join group"}
       </Button>
       {accept.error ? <p className="text-xs text-danger">{errorMessage(accept.error)}</p> : null}
     </div>
