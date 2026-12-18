@@ -1,5 +1,6 @@
 export * from "./calendar";
 export * from "./constants";
+export * from "./date-input";
 export * from "./events";
 export * from "./hours";
 export * from "./notifications";

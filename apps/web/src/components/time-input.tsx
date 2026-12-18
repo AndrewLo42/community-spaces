@@ -1,23 +1,9 @@
 "use client";
 
 import { formatTimeInput, parseTimeInput, timeOptions } from "@cs/core";
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { cx, Input } from "./ui";
-
-const COARSE = "(pointer: coarse)";
-
-/** True on touch screens, where the phone's own time picker is easier than typing. */
-function useCoarsePointer(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = matchMedia(COARSE);
-      query.addEventListener("change", onChange);
-      return () => query.removeEventListener("change", onChange);
-    },
-    () => matchMedia(COARSE).matches,
-    () => false,
-  );
-}
+import { useCoarsePointer } from "./use-coarse-pointer";
 
 interface TimeInputProps {
   /** "HH:MM" (24-hour), or "" for none. */

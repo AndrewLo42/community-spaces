@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorMessage, fieldErrors } from "@/lib/errors";
 import { useTRPC } from "@/trpc/client";
+import { DateInput } from "./date-input";
 import { TimeInput } from "./time-input";
 import { Button, ButtonLink, Field, Input, Textarea } from "./ui";
 
@@ -63,8 +64,8 @@ export function EventForm(
   const set = (key: keyof EventFormValues) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value }));
   const today = new Date().toLocaleDateString("en-CA");
   // The end date follows the start date until someone picks a later one.
-  const setDate = (e: { target: { value: string } }) =>
-    setValues((v) => ({ ...v, date: e.target.value, endDate: !v.endDate || v.endDate <= v.date || v.endDate < e.target.value ? e.target.value : v.endDate }));
+  const setDate = (date: string) =>
+    setValues((v) => ({ ...v, date, endDate: !date ? v.endDate : !v.endDate || v.endDate <= v.date || v.endDate < date ? date : v.endDate }));
   const endDate = values.endDate || values.date;
   const multiDay = Boolean(values.date && endDate > values.date);
   const dayCount = multiDay ? Math.round((Date.parse(endDate) - Date.parse(values.date)) / 86_400_000) + 1 : 1;
@@ -100,13 +101,13 @@ export function EventForm(
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Starts on" error={errors.date}>
-          <Input type="date" value={values.date} onChange={setDate} min={props.mode === "create" ? today : undefined} required />
+          <DateInput value={values.date} onChange={setDate} min={props.mode === "create" ? today : undefined} required />
         </Field>
         <Field label="At" error={errors.startTime}>
           <TimeInput value={values.startTime} onChange={(startTime) => setValues((v) => ({ ...v, startTime }))} required />
         </Field>
         <Field label="Ends on" hint={multiDay ? `Runs over ${dayCount} days` : "Pick a later day for a trip or retreat."} error={errors.endDate}>
-          <Input type="date" value={endDate} onChange={set("endDate")} min={values.date || undefined} />
+          <DateInput value={endDate} onChange={(endDate) => setValues((v) => ({ ...v, endDate }))} min={values.date || undefined} />
         </Field>
         <Field
           label="At (optional)"
