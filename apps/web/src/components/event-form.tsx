@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { errorMessage, fieldErrors } from "@/lib/errors";
 import { useTRPC } from "@/trpc/client";
+import { TimeInput } from "./time-input";
 import { Button, ButtonLink, Field, Input, Textarea } from "./ui";
 
 export interface EventFormValues {
@@ -102,7 +103,7 @@ export function EventForm(
           <Input type="date" value={values.date} onChange={setDate} min={props.mode === "create" ? today : undefined} required />
         </Field>
         <Field label="At" error={errors.startTime}>
-          <Input type="time" value={values.startTime} onChange={set("startTime")} required />
+          <TimeInput value={values.startTime} onChange={(startTime) => setValues((v) => ({ ...v, startTime }))} required />
         </Field>
         <Field label="Ends on" hint={multiDay ? `Runs over ${dayCount} days` : "Pick a later day for a trip or retreat."} error={errors.endDate}>
           <Input type="date" value={endDate} onChange={set("endDate")} min={values.date || undefined} />
@@ -120,7 +121,7 @@ export function EventForm(
                 : undefined
           }
         >
-          <Input type="time" value={values.endTime} onChange={set("endTime")} />
+          <TimeInput value={values.endTime} onChange={(endTime) => setValues((v) => ({ ...v, endTime }))} />
         </Field>
       </div>
       <p className="-mt-3 text-xs text-muted">

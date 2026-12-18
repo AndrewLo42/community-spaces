@@ -7,4 +7,5 @@ export * from "./permissions";
 export * from "./places";
 export * from "./scheduler";
 export * from "./tags";
+export * from "./time-input";
 export * from "./validation";
