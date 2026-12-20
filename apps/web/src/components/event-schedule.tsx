@@ -29,6 +29,7 @@ import { useEffect, useState } from "react";
 import { errorMessage, fieldErrors } from "@/lib/errors";
 import { mapHref } from "@/lib/map";
 import { useTRPC } from "@/trpc/client";
+import { TimeInput } from "./time-input";
 import { Button, Field, Input, Select, Textarea, cx } from "./ui";
 
 type Item = ScheduleView["suggestions"][number];
@@ -633,10 +634,10 @@ function ItemForm({
         {allDay ? null : (
           <>
             <Field label={suggesting ? "Starts (optional)" : "Starts"} error={errors.startTime}>
-              <Input type="time" value={values.startTime} onChange={set("startTime")} required={!suggesting} />
+              <TimeInput value={values.startTime} onChange={(startTime) => setValues((v) => ({ ...v, startTime }))} required={!suggesting} />
             </Field>
             <Field label="Ends (optional)" error={errors.endTime}>
-              <Input type="time" value={values.endTime} onChange={set("endTime")} />
+              <TimeInput value={values.endTime} onChange={(endTime) => setValues((v) => ({ ...v, endTime }))} />
             </Field>
           </>
         )}
@@ -1187,10 +1188,10 @@ function PlanSettingsForm({
         {multiDay ? (
           <>
             <Field label="Days start" error={errors.dayStart}>
-              <Input type="time" step={900} value={values.dayStart} onChange={(e) => setValues((v) => ({ ...v, dayStart: e.target.value }))} required />
+              <TimeInput value={values.dayStart} onChange={(dayStart) => setValues((v) => ({ ...v, dayStart }))} required />
             </Field>
             <Field label="Days end" error={errors.dayEnd}>
-              <Input type="time" step={900} value={values.dayEnd} onChange={(e) => setValues((v) => ({ ...v, dayEnd: e.target.value }))} required />
+              <TimeInput value={values.dayEnd} onChange={(dayEnd) => setValues((v) => ({ ...v, dayEnd }))} required />
             </Field>
           </>
         ) : null}
