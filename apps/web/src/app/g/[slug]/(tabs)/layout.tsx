@@ -16,7 +16,7 @@ type Params = Promise<{ slug: string }>;
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { group } = await loadGroup((await params).slug);
   // The default goes through the root template; the tabs' own titles need it restated.
-  return { title: { default: group.name, template: "%s · Community Spaces" }, description: group.description };
+  return { title: { default: group.name, template: "%s · Namu" }, description: group.description };
 }
 
 async function needsAttention(groupId: string) {

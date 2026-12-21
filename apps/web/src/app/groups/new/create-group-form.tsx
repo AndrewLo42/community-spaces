@@ -98,7 +98,7 @@ export function CreateGroupForm({ host }: { host: string }) {
             </Field>
             {pastedUrl ? (
               <p role="status" className="text-xs text-danger">
-                This is your group's own link on Community Spaces, not a link to another website. To share a website, add it
+                This is your group's own link on Namu, not a link to another website. To share a website, add it
                 to the description.
               </p>
             ) : null}

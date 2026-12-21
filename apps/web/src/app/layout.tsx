@@ -13,7 +13,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   // Link previews need absolute image URLs.
   metadataBase: new URL(process.env.BETTER_AUTH_URL || `http://localhost:${process.env.PORT ?? 3000}`),
-  title: { default: "Community Spaces", template: "%s · Community Spaces" },
+  title: { default: "Namu", template: "%s · Namu" },
   description: "A calm home for local communities.",
 };
 
@@ -36,7 +36,7 @@ export default async function RootLayout({
           <header className="border-b border-line bg-surface">
             <div className="mx-auto flex max-w-5xl items-center gap-1 px-4 py-3">
               <Link href="/" className="mr-2 whitespace-nowrap font-serif text-lg font-semibold tracking-tight sm:mr-4">
-                Community Spaces
+                Namu
               </Link>
               {/* Signed-in phones get the section tabs below instead. */}
               <div className={user ? "hidden sm:block" : undefined}>
