@@ -215,7 +215,7 @@ function CommentForm({
             Cancel
           </Button>
         ) : null}
-        <Button type="submit" disabled={!body.trim() || create.isPending}>
+        <Button pending={create.isPending} type="submit" disabled={!body.trim() || create.isPending}>
           {create.isPending ? "Posting…" : parentId ? "Reply" : "Comment"}
         </Button>
       </div>
@@ -259,7 +259,7 @@ function EditCommentForm({ commentId, body, onDone }: { commentId: string; body:
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!value.trim() || value.trim() === body.trim() || update.isPending}>
+        <Button pending={update.isPending} type="submit" disabled={!value.trim() || value.trim() === body.trim() || update.isPending}>
           {update.isPending ? "Saving…" : "Save"}
         </Button>
       </div>

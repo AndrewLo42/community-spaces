@@ -94,7 +94,7 @@ function AnnounceDialog({ audience, onClose }: { audience: AnnouncementAudience;
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!body.trim() || send.isPending}>
+          <Button pending={send.isPending} type="submit" disabled={!body.trim() || send.isPending}>
             {send.isPending ? "Sending…" : "Send"}
           </Button>
         </div>

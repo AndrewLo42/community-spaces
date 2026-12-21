@@ -144,7 +144,7 @@ export function PostComposer({ groupId, needsApproval }: { groupId: string; need
           <span className="text-xs text-muted">
             {needsApproval ? "Posts here are reviewed by moderators." : ""}
           </span>
-          <Button type="submit" className="ml-auto" disabled={!canSubmit}>
+          <Button pending={createPost.isPending} type="submit" className="ml-auto" disabled={!canSubmit}>
             {createPost.isPending ? "Posting…" : "Post"}
           </Button>
         </div>

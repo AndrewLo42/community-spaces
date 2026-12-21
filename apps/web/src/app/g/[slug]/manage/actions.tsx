@@ -248,7 +248,7 @@ export function InvitePanel({ groupId, invites }: { groupId: string; invites: In
             </Select>
           </Field>
           <Button
-            disabled={create.isPending}
+            pending={create.isPending}
             onClick={() =>
               create.mutate({
                 groupId,
@@ -349,7 +349,7 @@ export function SettingsForm({
       <div className="flex items-center justify-end gap-3">
         {update.isSuccess && !update.isPending ? <span className="text-sm text-muted">Saved</span> : null}
         {update.error ? <span className="text-sm text-danger">{errorMessage(update.error)}</span> : null}
-        <Button type="submit" disabled={update.isPending}>
+        <Button pending={update.isPending} type="submit" disabled={update.isPending}>
           {update.isPending ? "Saving…" : "Save changes"}
         </Button>
       </div>
@@ -407,7 +407,8 @@ export function DangerZone({
             </Select>
             <Button
               variant="secondary"
-              disabled={!chosen || transfer.isPending}
+              pending={transfer.isPending}
+              disabled={!chosen}
               onClick={() => {
                 if (chosen && confirm(`Make ${chosen.name || "this member"} the owner of ${groupName}? You'll become an admin.`)) {
                   transfer.mutate({ groupId, userId: chosen.userId });
@@ -429,7 +430,7 @@ export function DangerZone({
         <Field label={`Type "${groupName}" to confirm`}>
           <Input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} autoComplete="off" />
         </Field>
-        <Button
+        <Button pending={remove.isPending}
           className="bg-danger text-white"
           disabled={confirmName.trim() !== groupName.trim() || remove.isPending}
           onClick={() => remove.mutate({ groupId, confirmName })}

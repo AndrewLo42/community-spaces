@@ -169,7 +169,7 @@ export function EventForm(
         <ButtonLink href={props.cancelHref} variant="ghost">
           Cancel
         </ButtonLink>
-        <Button type="submit" disabled={busy}>
+        <Button pending={busy} type="submit" disabled={busy}>
           {props.mode === "create" ? (busy ? "Planning…" : "Plan event") : busy ? "Saving…" : "Save changes"}
         </Button>
       </div>

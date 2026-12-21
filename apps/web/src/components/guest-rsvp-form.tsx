@@ -96,7 +96,7 @@ export function GuestRsvpForm({
           />
         </Field>
       </div>
-      <Button type="submit" className="w-full sm:w-auto" disabled={state === "sending"}>
+      <Button type="submit" className="w-full sm:w-auto" pending={state === "sending"}>
         {state === "sending" ? "Sending…" : "Email me a link to confirm"}
       </Button>
       <p className="text-xs text-muted">

@@ -134,7 +134,7 @@ function NewPollDialog({ audience, onClose }: { audience: AnnouncementAudience; 
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!question.trim() || filled < MIN_POLL_OPTIONS || create.isPending}>
+          <Button pending={create.isPending} type="submit" disabled={!question.trim() || filled < MIN_POLL_OPTIONS || create.isPending}>
             {create.isPending ? "Posting…" : "Post poll"}
           </Button>
         </div>

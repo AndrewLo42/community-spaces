@@ -41,7 +41,7 @@ export function EventActions({ eventId, title, goingCount }: { eventId: string; 
             <Button variant="ghost" onClick={() => setConfirming(false)}>
               Keep it
             </Button>
-            <Button className="bg-danger text-white" disabled={cancel.isPending} onClick={() => cancel.mutate({ eventId })}>
+            <Button pending={cancel.isPending} className="bg-danger text-white" disabled={cancel.isPending} onClick={() => cancel.mutate({ eventId })}>
               {cancel.isPending ? "Cancelling…" : "Cancel event"}
             </Button>
           </div>

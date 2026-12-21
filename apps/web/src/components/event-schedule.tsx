@@ -723,7 +723,7 @@ function ItemForm({
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" disabled={mutation.isPending}>
+        <Button pending={mutation.isPending} type="submit" disabled={mutation.isPending}>
           {mutation.isPending ? FORM_TEXT[mode.kind].pending : FORM_TEXT[mode.kind].submit}
         </Button>
       </div>
@@ -833,7 +833,7 @@ function ProposedTimes({ eventId, count }: { eventId: string; count: number }) {
       ) : null}
       {accept.error ? <p className="text-danger">{errorMessage(accept.error)}</p> : null}
       {data && data.proposals.length > 1 ? (
-        <Button disabled={accept.isPending} onClick={() => take(data.proposals)}>
+        <Button pending={accept.isPending} disabled={accept.isPending} onClick={() => take(data.proposals)}>
           {accept.isPending ? "Adding…" : `Add all ${data.proposals.length}`}
         </Button>
       ) : null}
@@ -1214,7 +1214,7 @@ function PlanSettingsForm({
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" disabled={save.isPending}>
+        <Button pending={save.isPending} type="submit" disabled={save.isPending}>
           {save.isPending ? "Saving…" : "Save"}
         </Button>
       </div>

@@ -3,6 +3,7 @@
 import type { MembershipStatus } from "@cs/core";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
+import { useTransition } from "react";
 import { Button, ButtonLink } from "@/components/ui";
 import { errorMessage } from "@/lib/errors";
 import { useTRPC } from "@/trpc/client";
@@ -27,18 +28,20 @@ export function MembershipButton({
 }) {
   const router = useRouter();
   const trpc = useTRPC();
-  const onSuccess = () => router.refresh();
+  // Stay busy until the refreshed page arrives, so the old label doesn't flash back.
+  const [refreshing, startRefresh] = useTransition();
+  const onSuccess = () => startRefresh(() => router.refresh());
   const join = useMutation(trpc.group.join.mutationOptions({ onSuccess }));
   const leave = useMutation(trpc.group.leave.mutationOptions({ onSuccess }));
   const error = errorMessage(join.error ?? leave.error);
-  const busy = join.isPending || leave.isPending;
+  const busy = join.isPending || leave.isPending || refreshing;
 
   let action: React.ReactNode = null;
   if (!signedIn) {
     action = <ButtonLink href="/sign-in">Sign in to join</ButtonLink>;
   } else if (status === "pending") {
     action = (
-      <Button variant="secondary" disabled={busy} onClick={() => leave.mutate({ groupId })}>
+      <Button variant="secondary" pending={busy} onClick={() => leave.mutate({ groupId })}>
         Requested · Cancel
       </Button>
     );
@@ -46,7 +49,7 @@ export function MembershipButton({
     action = canLeave ? (
       <Button
         variant="secondary"
-        disabled={busy}
+        pending={busy}
         onClick={() => {
           if (secret && !confirm("Leave this group? It's secret, so you'll need a new invite link to come back.")) return;
           leave.mutate({ groupId });
@@ -57,13 +60,13 @@ export function MembershipButton({
     ) : null;
   } else if (canJoin) {
     action = (
-      <Button disabled={busy} onClick={() => join.mutate({ groupId })}>
+      <Button pending={busy} onClick={() => join.mutate({ groupId })}>
         Join group
       </Button>
     );
   } else if (canRequest) {
     action = (
-      <Button disabled={busy} onClick={() => join.mutate({ groupId })}>
+      <Button pending={busy} onClick={() => join.mutate({ groupId })}>
         Request to join
       </Button>
     );

@@ -47,7 +47,7 @@ export function SignInForm({ devHint, callbackURL }: { devHint: boolean; callbac
           placeholder="you@example.com"
         />
       </Field>
-      <Button type="submit" className="w-full" disabled={state === "sending"}>
+      <Button type="submit" className="w-full" pending={state === "sending"}>
         {state === "sending" ? "Sending…" : "Email me a sign-in link"}
       </Button>
     </form>

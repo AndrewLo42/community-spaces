@@ -93,7 +93,7 @@ export function PollCard({ poll }: { poll: PollView }) {
             ))}
           </fieldset>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" disabled={picked.length === 0 || vote.isPending}>
+            <Button pending={vote.isPending} type="submit" disabled={picked.length === 0 || vote.isPending}>
               {vote.isPending ? "Saving…" : "Vote"}
             </Button>
             {changing ? (
@@ -197,7 +197,7 @@ function PollMenu({ poll }: { poll: PollView }) {
             <Button variant="ghost" onClick={() => setConfirming(false)}>
               Keep it
             </Button>
-            <Button className="bg-danger text-white" disabled={remove.isPending} onClick={() => remove.mutate({ pollId: poll.id })}>
+            <Button pending={remove.isPending} className="bg-danger text-white" disabled={remove.isPending} onClick={() => remove.mutate({ pollId: poll.id })}>
               {remove.isPending ? "Deleting…" : "Delete poll"}
             </Button>
           </div>
