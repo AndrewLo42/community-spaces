@@ -102,3 +102,25 @@ export function FeedSkeleton() {
     </div>
   );
 }
+
+/** A post opened on its own: the post, then its comments. */
+export function PostDetailSkeleton() {
+  return (
+    <Loading className="space-y-6">
+      <PostSkeleton />
+      <div className="space-y-4">
+        <Skeleton className="h-3 w-24" />
+        {[0, 1].map((i) => (
+          <div key={i} className="flex gap-3">
+            <Skeleton className="size-8 rounded-full" />
+            <div className="flex-1 space-y-1.5">
+              <Skeleton className="h-3 w-28" />
+              <Skeleton className={cx("h-3.5", i ? "w-1/2" : "w-4/5")} />
+            </div>
+          </div>
+        ))}
+        <Skeleton className="h-20 w-full rounded-lg" />
+      </div>
+    </Loading>
+  );
+}

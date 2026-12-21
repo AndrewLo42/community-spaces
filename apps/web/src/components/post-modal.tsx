@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
+import { PostDetailSkeleton } from "./skeletons";
 
 /**
  * The frame around a post opened from a feed. Closing goes back in history, so
@@ -74,5 +75,16 @@ export function PostModal({ postId, children }: { postId: string; children: Reac
         {children}
       </div>
     </div>
+  );
+}
+
+/** The modal, open straight away with a placeholder while the post loads. */
+export function PostModalLoading() {
+  const postId = /^\/p\/([^/]+)$/.exec(usePathname())?.[1];
+  if (!postId) return null;
+  return (
+    <PostModal postId={postId}>
+      <PostDetailSkeleton />
+    </PostModal>
   );
 }
