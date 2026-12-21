@@ -34,7 +34,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           Your neighborhood, minus the noise.
         </h1>
         <p className="mx-auto mt-4 max-w-lg text-lg text-muted">
-          Community Spaces is for groups: gardens, running clubs, book circles, block associations. No algorithm, no
+          Namu is for groups: gardens, running clubs, book circles, block associations. No algorithm, no
           follower counts. Just the communities you belong to.
         </p>
         <div className="mt-8 flex justify-center gap-3">

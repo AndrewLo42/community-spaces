@@ -110,7 +110,7 @@ export function eventIcs(event: CalendarEvent, options: { pageUrl: string; host:
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Community Spaces//Events//EN",
+    "PRODID:-//Namu//Events//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     "BEGIN:VEVENT",

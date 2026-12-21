@@ -1,4 +1,4 @@
-# Community Spaces
+# Namu
 
 A calm home for local communities: find groups, join them, read posts, comment.
 No algorithm, no follower counts. Just a place to find your hobby home.
@@ -67,7 +67,7 @@ listing all of them in the error (see `apps/web/src/server/env.ts`). Every varia
 1. **Neon** (Postgres). You'll use two connection strings: the **pooled** one for the app, and
    the **direct** (unpooled) one for migrations.
 2. **Resend.** Add and verify your sending domain (DNS records), then create an API key.
-   `EMAIL_FROM` must use that domain, e.g. `Community Spaces <hello@yourdomain.com>`.
+   `EMAIL_FROM` must use that domain, e.g. `Namu <hello@joinnamu.co>`.
    Without a verified domain, Resend only delivers to your own address, so nobody else could sign in.
 3. **Cloudflare R2.** Create a bucket with public access (an `r2.dev` URL or a custom domain),
    an API token with read and write access to it, and a CORS rule allowing `PUT` with the

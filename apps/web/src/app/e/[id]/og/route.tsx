@@ -55,7 +55,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", fontSize: 30 }}>
             <div style={{ display: "flex", fontWeight: 600 }}>{clip(event.group.name, 50)}</div>
             <div style={{ display: "flex", color: "#646b66" }}>
-              {event.goingCount > 0 ? `${event.goingCount} going · ` : ""}Community Spaces
+              {event.goingCount > 0 ? `${event.goingCount} going · ` : ""}Namu
             </div>
           </div>
         </div>

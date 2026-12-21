@@ -30,6 +30,6 @@ export function assertProductionEnv(env: Record<string, string | undefined> = pr
   }
 
   if (problems.length > 0) {
-    throw new Error(`Community Spaces can't start in production:\n- ${problems.join("\n- ")}\nSee "Deploying" in the README.`);
+    throw new Error(`Namu can't start in production:\n- ${problems.join("\n- ")}\nSee "Deploying" in the README.`);
   }
 }

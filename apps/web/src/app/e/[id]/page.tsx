@@ -37,7 +37,7 @@ export async function generateMetadata({ params, searchParams }: { params: Param
   return {
     title: event.title,
     description,
-    openGraph: { type: "website", title: event.title, description, siteName: "Community Spaces", images: [image] },
+    openGraph: { type: "website", title: event.title, description, siteName: "Namu", images: [image] },
     twitter: { card: "summary_large_image", title: event.title, description, images: [image] },
     // Members-only events don't belong in search results even if a link leaks.
     ...(event.group.visibility === "public" ? {} : { robots: { index: false, follow: false } }),
