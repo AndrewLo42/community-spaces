@@ -69,7 +69,7 @@ export function ReportDialog({
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!reason || report.isPending}>
+          <Button pending={report.isPending} type="submit" disabled={!reason || report.isPending}>
             {report.isPending ? "Sending…" : "Send report"}
           </Button>
         </div>

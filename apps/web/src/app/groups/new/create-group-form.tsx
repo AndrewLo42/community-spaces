@@ -116,7 +116,7 @@ export function CreateGroupForm({ host }: { host: string }) {
       {create.error ? <p className="text-sm text-danger">{errorMessage(create.error)}</p> : null}
 
       <div className="flex justify-end">
-        <Button type="submit" disabled={busy}>
+        <Button pending={busy} type="submit" disabled={busy}>
           {busy ? "Creating…" : "Create group"}
         </Button>
       </div>

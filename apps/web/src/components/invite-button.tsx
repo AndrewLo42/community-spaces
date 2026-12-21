@@ -69,7 +69,7 @@ function InviteDialog({ groupId, groupName, onClose }: { groupId: string; groupN
             <option value="never">Never</option>
           </Select>
         </Field>
-        <Button
+        <Button pending={create.isPending}
           disabled={create.isPending || atLimit}
           onClick={() => create.mutate({ groupId, expiresInDays: expires === "never" ? null : (Number(expires) as 1 | 7 | 30) })}
         >

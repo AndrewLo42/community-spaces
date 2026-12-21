@@ -20,8 +20,36 @@ type Variant = keyof typeof buttonVariants;
 const buttonBase =
   "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50 disabled:pointer-events-none";
 
-export function Button({ variant = "primary", className, ...props }: ComponentProps<"button"> & { variant?: Variant }) {
-  return <button className={cx(buttonBase, buttonVariants[variant], className)} {...props} />;
+/** A small spinning ring in the current text colour. */
+export function Spinner({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" fill="none" className={cx("size-4 shrink-0 animate-spin", className)}>
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** `pending` shows a spinner, disables the button and marks it busy while its action runs. */
+export function Button({
+  variant = "primary",
+  pending = false,
+  className,
+  disabled,
+  children,
+  ...props
+}: ComponentProps<"button"> & { variant?: Variant; pending?: boolean }) {
+  return (
+    <button
+      className={cx(buttonBase, buttonVariants[variant], className)}
+      disabled={disabled || pending}
+      aria-busy={pending || undefined}
+      {...props}
+    >
+      {pending ? <Spinner /> : null}
+      {children}
+    </button>
+  );
 }
 
 export function ButtonLink({
@@ -79,4 +107,9 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
       {children ? <div className="mt-2 text-sm text-muted">{children}</div> : null}
     </div>
   );
+}
+
+/** A grey placeholder block that pulses while the real content loads. */
+export function Skeleton({ className }: { className?: string }) {
+  return <div aria-hidden className={cx("animate-pulse rounded-md bg-surface-2", className)} />;
 }

@@ -40,7 +40,7 @@ export function ProfileForm({ initial }: { initial: { name: string; bio: string;
       <div className="flex items-center justify-end gap-3">
         {update.isSuccess && !update.isPending ? <span className="text-sm text-muted">Saved</span> : null}
         {update.error ? <span className="text-sm text-danger">{errorMessage(update.error)}</span> : null}
-        <Button type="submit" disabled={update.isPending}>
+        <Button pending={update.isPending} type="submit" disabled={update.isPending}>
           {update.isPending ? "Saving…" : "Save"}
         </Button>
       </div>

@@ -44,7 +44,7 @@ export function EditPostDialog({ postId, body, onClose }: { postId: string; body
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={update.isPending || value.trim() === body.trim()}>
+          <Button pending={update.isPending} type="submit" disabled={update.isPending || value.trim() === body.trim()}>
             {update.isPending ? "Saving…" : "Save"}
           </Button>
         </div>

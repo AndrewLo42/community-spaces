@@ -80,7 +80,7 @@ export function ImageField({
               });
             }}
           />
-          <Button type="button" variant="secondary" disabled={busy} onClick={() => input.current?.click()}>
+          <Button pending={busy} type="button" variant="secondary" disabled={busy} onClick={() => input.current?.click()}>
             {busy ? "Uploading…" : shown ? "Change photo" : "Add photo"}
           </Button>
           {shown && !busy ? (
