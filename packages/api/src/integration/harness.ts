@@ -129,8 +129,8 @@ export class Fixture {
   }
 
   /** A caller acting as `user`; null for someone signed out. */
-  caller(user: SessionUser | null, opts: { withMailer?: boolean } = {}) {
-    const ctx: Context = { db: this.db, storage: storageStub, user };
+  caller(user: SessionUser | null, opts: { withMailer?: boolean; storage?: Storage } = {}) {
+    const ctx: Context = { db: this.db, storage: opts.storage ?? storageStub, user };
     if (opts.withMailer) {
       ctx.mailer = this.host.mailer;
       ctx.after = this.host.after;

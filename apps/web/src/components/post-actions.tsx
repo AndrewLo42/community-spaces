@@ -73,7 +73,7 @@ export function PostActions({
       label: post.status === "pending" ? "Withdraw post" : "Remove post",
       danger: true,
       run: () => {
-        if (confirm("Remove this post? Members will no longer see it.")) remove.mutate({ postId });
+        if (confirm("Remove this post? Members will no longer see it, and any photos in it are permanently deleted.")) remove.mutate({ postId });
       },
     });
   }

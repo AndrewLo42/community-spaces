@@ -1,9 +1,10 @@
-import { deleteUnusedUploads } from "@cs/api";
+import { deleteRemovedPostPhotos, deleteUnusedUploads } from "@cs/api";
 import { db } from "@/server/db";
 import { storage } from "@/server/storage";
 
 // Daily (apps/web/vercel.json): deletes photos that were uploaded but never
-// attached to a post, banner or avatar, e.g. a draft that was never posted.
+// attached to a post, banner or avatar, e.g. a draft that was never posted, and
+// any photos still linked to a removed post.
 
 const TIME_BUDGET_MS = 45_000;
 
@@ -19,6 +20,11 @@ export async function GET(req: Request) {
   const started = Date.now();
   const now = new Date();
   let deleted = 0;
+  while (Date.now() - started < TIME_BUDGET_MS) {
+    const batch = await deleteRemovedPostPhotos(db, storage);
+    deleted += batch;
+    if (batch === 0) break;
+  }
   while (Date.now() - started < TIME_BUDGET_MS) {
     const batch = await deleteUnusedUploads(db, storage, now);
     deleted += batch;

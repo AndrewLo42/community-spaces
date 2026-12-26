@@ -153,7 +153,7 @@ export const postRouter = router({
   remove: protectedProcedure.input(postIdInput).mutation(async ({ ctx, input }) => {
     const access = await loadPostAccess(ctx.db, input.postId, ctx.user.id);
     if (!access || !canRemoveContent(access.permissionContext, access.post)) throw new TRPCError({ code: "FORBIDDEN" });
-    await removePost(ctx.db, input.postId);
+    await removePost(ctx.db, ctx.storage, input.postId);
     return { ok: true };
   }),
 
@@ -173,11 +173,12 @@ export const postRouter = router({
   review: protectedProcedure.input(reviewPostInput).mutation(async ({ ctx, input }) => {
     const { post } = await requireModerator(ctx, input.postId);
     if (post.status !== "pending") throw new TRPCError({ code: "BAD_REQUEST", message: "Post isn't pending" });
-    await ctx.db
-      .update(posts)
+    if (input.approve) {
       // Approved posts enter the feed as new, rather than buried at their draft time.
-      .set(input.approve ? { status: "published", createdAt: new Date() } : { status: "removed" })
-      .where(eq(posts.id, input.postId));
+      await ctx.db.update(posts).set({ status: "published", createdAt: new Date() }).where(eq(posts.id, input.postId));
+    } else {
+      await removePost(ctx.db, ctx.storage, input.postId);
+    }
     await notify(ctx.db, [post.authorId], {
       type: input.approve ? "post_approved" : "post_declined",
       groupKey: `review:${post.id}`,
