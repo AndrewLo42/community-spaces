@@ -350,7 +350,7 @@ export const manageRouter = router({
         // Content that no longer exists just has its reports closed.
         const [post] = await ctx.db.select().from(posts).where(eq(posts.id, input.targetId));
         if (post && post.groupId !== input.groupId) throw new TRPCError({ code: "NOT_FOUND" });
-        if (post) await removePost(ctx.db, post.id);
+        if (post) await removePost(ctx.db, ctx.storage, post.id);
       } else {
         const [row] = await ctx.db
           .select({ comment: comments, groupId: sql<string>`coalesce(${posts.groupId}, ${events.groupId})` })

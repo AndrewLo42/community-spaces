@@ -37,6 +37,7 @@ export type AppRouter = typeof appRouter;
 export const createCaller = createCallerFactory(appRouter);
 export type { Context, Mailer, SessionUser } from "./trpc";
 export type { Storage } from "./storage";
+export { deleteRemovedPostPhotos } from "./lib/moderation";
 export { deleteUnusedUploads } from "./lib/uploads";
 export type { PostView } from "./lib/posts";
 export type { UpcomingEvent } from "./lib/upcoming";

@@ -48,7 +48,9 @@ function r2Storage(): Storage {
       // S3's batch delete takes up to 1000 keys per request.
       for (let i = 0; i < keys.length; i += 1000) {
         const batch = keys.slice(i, i + 1000).map((Key) => ({ Key }));
-        await client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: batch, Quiet: true } }));
+        const result = await client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: batch, Quiet: true } }));
+        // The request can succeed while single files fail. Throwing keeps their rows, so cleanup retries them.
+        if (result.Errors?.length) throw new Error(`R2 couldn't delete ${result.Errors.length} files: ${result.Errors[0]!.Code}`);
       }
     },
   };

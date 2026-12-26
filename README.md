@@ -95,7 +95,7 @@ anything but a local database; sample groups and test accounts don't belong in p
    On Hobby, Vercel may run each one up to an hour after its scheduled time.
    - `/api/cron/digest` (15:00 UTC) sends daily and weekly email digests.
    - `/api/cron/reminders` (16:00 UTC) reminds attendees of events starting within 36 hours.
-   - `/api/cron/cleanup` (09:00 UTC) deletes photos uploaded but never used (after 24 hours).
+   - `/api/cron/cleanup` (09:00 UTC) deletes photos uploaded but never used (after 24 hours) and any left on removed posts.
 
    To try one locally: `curl -H "Authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/digest`
 
